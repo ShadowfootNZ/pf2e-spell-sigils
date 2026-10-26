@@ -12,6 +12,42 @@ const FORMATS = {
            firstTimestampBehavior:'offset'}), target: () => new WebMMuxer.ArrayBufferTarget()},
 };
 
+// A baked SVG uses one predictable colour notation. Canvas parses every CSS colour form used by the
+// live drawing, then gives it back in a form that can be reduced to six-digit hex.
+const exportColourContext = document.createElement('canvas').getContext('2d');
+function exportColourHex(value){
+  if (!value || value === 'none' || value === 'transparent') return 'none';
+  exportColourContext.fillStyle = '#010203';
+  exportColourContext.fillStyle = value;
+  const parsed = exportColourContext.fillStyle.toLowerCase();
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(parsed);
+  if (short) return `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`;
+  if (/^#[0-9a-f]{6}$/.test(parsed)) return parsed;
+  const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(parsed);
+  if (!rgb || (rgb[4] !== undefined && Number(rgb[4]) !== 1)) return rgb && Number(rgb[4]) === 0 ? 'none' : null;
+  return `#${[rgb[1], rgb[2], rgb[3]].map(n => Math.round(Number(n)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+// Read the source paint from attributes rather than computed style: in parchment mode computed style is
+// already the reduced ink palette. SVG paint inherits, and filled symbol details commonly use currentColor.
+function sourcePaint(element, prop, boundary){
+  for (let e = element; e; e = e.parentElement){
+    if (e.hasAttribute(prop)){
+      const value = e.getAttribute(prop);
+      return value.toLowerCase() === 'currentcolor' ? sourcePaint(element, 'color', boundary) : value;
+    }
+    if (e === boundary) break;
+  }
+  return prop === 'fill' ? 'black' : 'none';
+}
+
+function exportInkRole(element){
+  if (element.closest('[data-part="glyph"], [data-part="skill"]')) return 'glyph';
+  const owner = element.closest('[data-ink]');
+  const role = owner && owner.getAttribute('data-ink');
+  return /^s[0-3]$/.test(role || '') ? `ink-${Number(role.slice(1)) + 1}` : role;
+}
+
 // Clone the current sigil as standalone SVG. `box` fixes the frame; `ground` adds the mode's background;
 // `tint` adds the resting glow; `bake` replaces CSS with attributes for other SVG readers. The clone is
 // captured synchronously so every computed value comes from one moment.
@@ -40,22 +76,42 @@ function sigilSvgClone({keepComets = false, box = null, size = EXPORT_MAX, groun
     });
   } else {
     // Baked, every colour and opacity is an attribute, which any SVG reader understands, where Word and
-    // others ignore CSS: each element takes the colours the ink rules give it on screen, and the stylesheet
-    // isn't embedded. A finished draw-on stroke is solid, so its dash goes, leaving only a drawing's own
-    // dashes. What the ink rules hide goes, and so do the filters: ink doesn't glow. Nothing here touches an
-    // element's style property: Chrome then writes an empty style attribute even once it's removed
+    // others ignore CSS. Shapes also retain their parchment and source-colour roles for later editing.
+    // A finished draw-on stroke is solid, so its dash goes, leaving only a drawing's own dashes. What the
+    // ink rules hide goes, and so do the filters: ink doesn't glow. Nothing here touches an element's style
+    // property: Chrome then writes an empty style attribute even once it's removed
     const SHAPES = new Set(['path', 'line', 'circle', 'ellipse', 'polygon', 'polyline', 'rect']);
     const hidden = [];
     liveEls.forEach((e, i) => {
       const cs = getComputedStyle(e), c = cloneEls[i];
       if (c.closest('defs')) return;
       if (cs.display === 'none' || cs.opacity === '0'){ hidden.push(c); return; }
-      c.removeAttribute('style'); c.removeAttribute('filter');
+      c.removeAttribute('style'); c.removeAttribute('filter'); c.removeAttribute('color');
+      c.removeAttribute('data-ink'); c.removeAttribute('data-colour');
       if (cs.opacity !== '1') c.setAttribute('opacity', cs.opacity); else c.removeAttribute('opacity');
+      if (!SHAPES.has(c.localName)){
+        c.removeAttribute('stroke'); c.removeAttribute('fill');
+        return;
+      }
+      const roles = new Set();
       for (const prop of ['stroke', 'fill']){
-        if (!SHAPES.has(c.localName) && !c.hasAttribute(prop)) continue;
         if (prop === 'fill' && c.localName === 'line'){ c.removeAttribute('fill'); continue; } // a line has no inside
-        c.setAttribute(prop, /^rgba\(.*,\s*0\)$/.test(cs[prop]) ? 'none' : cs[prop]); // a transparent fill is none
+        const hex = exportColourHex(cs[prop]);
+        if (!hex) throw new Error(`Can't bake SVG colour ${cs[prop]}`);
+        c.setAttribute(prop, hex);
+        if (hex !== 'none'){
+          const source = sourcePaint(e, prop, svgEl);
+          const role = sigilSourceColours.get(source);
+          if (role) roles.add(role);
+          else if (!e.closest('.comet, [data-part="halos"]')) throw new Error(`No source role for ${source}`);
+        }
+      }
+      if (['stroke', 'fill'].some(prop => c.getAttribute(prop) && c.getAttribute(prop) !== 'none') && !e.closest('.comet, [data-part="halos"]')){
+        const ink = exportInkRole(e);
+        if (!ink) throw new Error(`No ink role for ${e.localName}`);
+        if (roles.size !== 1) throw new Error(`Expected one source role for ${e.localName}, found ${roles.size}`);
+        c.setAttribute('data-ink', ink);
+        c.setAttribute('data-colour', [...roles][0]);
       }
     });
     hidden.forEach(c => c.remove());
@@ -65,6 +121,18 @@ function sigilSvgClone({keepComets = false, box = null, size = EXPORT_MAX, groun
   }
   // the comets are light passing over the drawing, not part of a still image of it
   if (!keepComets) clone.querySelectorAll('.comet').forEach(c => c.remove());
+  if (bake){
+    const sourceByRole = new Map([...sigilSourceColours].map(([colour, role]) => [role, colour]));
+    const used = [...new Set([...clone.querySelectorAll('#sigilRoot [data-colour]')].map(e => e.getAttribute('data-colour')))].sort();
+    const colours = used.map(id => {
+      const source = exportColourHex(sourceByRole.get(id));
+      if (!source || source === 'none') throw new Error(`No source colour for ${id}`);
+      return {id, source};
+    });
+    const metadata = el('metadata', {id:'spell-sigil-palette', 'data-format':'application/json'});
+    metadata.textContent = JSON.stringify({version:1, colours});
+    clone.insertBefore(metadata, clone.firstChild);
+  }
   clone.setAttribute('xmlns', NS);
   clone.setAttribute('viewBox', `${box.x.toFixed(1)} ${box.y.toFixed(1)} ${box.w.toFixed(1)} ${box.h.toFixed(1)}`);
   // the image's own size, keeping the box's aspect ratio. The image is given this size, not left to its
@@ -97,9 +165,9 @@ function sigilSvgClone({keepComets = false, box = null, size = EXPORT_MAX, groun
   return { svgString: new XMLSerializer().serializeToString(clone), width, height };
 }
 function captureSigilSvg({ground = false} = {}){ return sigilSvgClone({ground}); }
-// the inked sigil as an SVG file for documents and print: scales to any size, and needs nothing but
-// attributes to draw (see bake above). Only offered in parchment: the glowing sigil's look is its
-// filters, which programs other than browsers draw unreliably
+// The sigil as an SVG file: scales to any size and needs nothing but attributes to draw (see bake above).
+// A dark SVG keeps the source line colours but omits the glow, whose filters other programs draw
+// unreliably; a parchment SVG keeps the reduced ink palette.
 function sigilSvgFile({ground = false} = {}){
   const { svgString } = sigilSvgClone({ground, bake:true});
   return new Blob([svgString], {type:'image/svg+xml'});
@@ -235,7 +303,7 @@ async function makeAnimation(format, {onProgress = () => {}, signal = new AbortC
 const exportOpen = document.getElementById('exportOpen');
 const exportPanel = document.getElementById('exportPanel');
 const exportFormat = document.getElementById('exportFormat');
-const imageFormat = document.getElementById('imageFormat'), imagePng = document.getElementById('imagePng');
+const imageFormat = document.getElementById('imageFormat');
 const exportGround = document.getElementById('exportGround'), exportGroundLabel = document.getElementById('exportGroundLabel');
 const exportCopy = document.getElementById('exportCopy'), exportSave = document.getElementById('exportSave'), exportShare = document.getElementById('exportShare');
 const exportProgress = document.getElementById('exportProgress'), exportProgressRow = document.getElementById('exportProgressRow');
@@ -251,12 +319,12 @@ const canShareType = type => typeof navigator.canShare === 'function' &&
 let sigilDrawing = true;   // between 'sigil-drawing' and 'sigil-ready'
 let job = null;            // an animation being made: {controller, key}
 let made = null;           // the last animation made: {key, blob}
-let imageForShare = null;  // a PNG made ahead, so Share can open the sheet straight from the tap: {key, promise, blob}
+let imageForShare = null;  // an image made ahead, so Share can open the sheet straight from the tap: {key, promise, blob}
 
 const exportKind = () => exportPanel.querySelector('input[name="exportKind"]:checked').value;
 const parchmentOn = () => document.querySelector('.stage').classList.contains('parchment');
 const glowOn = () => maxGlowToggle.getAttribute('aria-pressed') === 'true';
-const imageType = () => parchmentOn() && imageFormat.value === 'svg' ? 'svg' : 'png';
+const imageType = () => imageFormat.value;
 const animationKey = () => `${currentSlug}|${parchmentOn()}|${exportFormat.value}`;
 const imageKey = () => `${currentSlug}|${parchmentOn()}|${glowOn()}|${imageType()}|${exportGround.checked}`;
 const makeImage = () => imageType() === 'svg' ? Promise.resolve(sigilSvgFile({ground:exportGround.checked}))
@@ -292,7 +360,6 @@ async function share(blob, ext){
 function refreshExport(){
   const animation = exportKind() === 'animation', busy = !!job, parchment = parchmentOn();
   exportFormat.disabled = !animation || busy;
-  imageFormat.hidden = !parchment; imagePng.hidden = parchment;
   imageFormat.disabled = animation || busy;
   exportGround.checked = groundChoice[modeName()];
   exportGround.disabled = animation || busy;
@@ -304,7 +371,7 @@ function refreshExport(){
   exportProgressRow.hidden = !busy;
   exportShare.classList.toggle('ready', animation && !busy && made && made.key === animationKey());
   if (!busy && !animation && sigilDrawing) setStatus('The image waits for the sigil to finish drawing.');
-  // the PNG is made ahead whenever the panel is open on a finished sigil, so Share needs no wait
+  // the image is made ahead whenever the panel is open on a finished sigil, so Share needs no wait
   if (!animation && !sigilDrawing && !exportPanel.hidden && !exportShare.hidden && (!imageForShare || imageForShare.key !== imageKey())){
     const entry = {key:imageKey(), promise:makeImage(), blob:null};
     entry.promise.then(b => { entry.blob = b; }).catch(() => {});
@@ -380,7 +447,7 @@ document.getElementById('exportCancel').addEventListener('click', () => { if (jo
 
 exportPanel.addEventListener('change', () => {
   setStatus(exportKind() === 'animation' ? 'Browsers can\'t copy a video: save or share it.'
-    : imageType() === 'svg' ? 'Copy takes a PNG: save or share the SVG.' : '');
+    : imageType() === 'svg' ? `Copy takes a PNG: save or share the SVG.${parchmentOn() ? '' : ' SVG leaves out the glow.'}` : '');
   refreshExport();
 });
 ['sigil-drawing', 'sigil-ready'].forEach(type => document.addEventListener(type, () => {

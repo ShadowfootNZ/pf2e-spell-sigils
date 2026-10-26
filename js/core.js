@@ -96,8 +96,8 @@ function brightenHsl(hslStr, factor){
 /* ---------------- parchment inks ---------------- */
 // On parchment each tradition writes in a period ink: indigo for arcane, ochre for divine, violet for
 // occult, verdigris for primal. A colour with no tradition (a class's focus spells, traditionless spells,
-// rituals with no tradition) takes an ink made from its own hue (inkForHue). Both are plain rgb()
-// values, which every SVG reader understands, so an exported SVG keeps them (js/export.js)
+// rituals with no tradition) takes an ink made from its own hue (inkForHue). They are CSS rgb() values;
+// a saved SVG converts them to literal hex attributes for broad SVG-reader support (js/export.js)
 const TRAD_INK = {arcane:'rgb(39, 59, 104)', divine:'rgb(124, 80, 29)', occult:'rgb(87, 51, 113)', primal:'rgb(32, 91, 76)'};
 // an ink from any hue, at the same perceived darkness whatever the hue: it's set in OKLCH, whose
 // lightness is even across hues, as HSL's isn't, then converted to sRGB. A yellow that dark turns olive,

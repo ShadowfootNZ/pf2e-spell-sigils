@@ -57,6 +57,9 @@ let idleTimer = null;
 // its flash are over, so the page can hold back copy and save until there's a finished sigil to take
 let readyTimer = null;
 let blurGen = 0;
+// The source colours used by the current sigil, before parchment CSS reduces them to inks. Saved SVGs
+// use this map to retain the richer palette as metadata without changing the live drawing's markup.
+let sigilSourceColours = new Map();
 
 // The sigil's glow flashes once when it finishes drawing and then goes out, leaving crisp lines; the
 // comets and the slow line pulses keep a settled sigil alive. The flash has two parts, both in the
@@ -346,6 +349,7 @@ function buildSigil(spell){
   setIdleStill('max glow', false);
   const sigilRoot = document.getElementById('sigilRoot');
   sigilRoot.innerHTML = '';
+  sigilSourceColours = new Map();
   clearSvgFilters(); // the previous spell's comets and halos went with it
   // a ritual's caster stations sit on a ring outside everything else, so its whole drawing is scaled down
   // about the center to stay roughly the size of any other sigil
@@ -378,7 +382,19 @@ function buildSigil(spell){
     if (t === 'focus') j.baseHue = hueForClass(spell.focusClass);
     return j;
   });
-  const colorAt = i => tradColor(colorSlotTrads[i % colorSlotTrads.length], tradJitters[i % colorSlotTrads.length]);
+  const rememberSourceColour = (id, colour) => {
+    if (!sigilSourceColours.has(colour)) sigilSourceColours.set(colour, id);
+    return colour;
+  };
+  const slotColours = colorSlotTrads.map((trad, i) =>
+    rememberSourceColour(`slot-${i + 1}-base`, tradColor(trad, tradJitters[i])));
+  const colorAt = i => slotColours[i % slotColours.length];
+  const sourceVariant = (colour, factor, suffix) => {
+    const variant = brightenHsl(colour, factor);
+    const base = sigilSourceColours.get(colour);
+    const id = base && base.endsWith('-base') ? `${base.slice(0, -5)}-${suffix}` : suffix;
+    return rememberSourceColour(id, variant);
+  };
 
   ['sigilHaloA', 'sigilHaloB'].forEach(id => document.getElementById(id).setAttribute('flood-color', colorAt(0)));
   document.getElementById('sigil').style.setProperty('--glowcolor', colorAt(0)); // the resting tint (css/app.css)
@@ -535,7 +551,7 @@ function buildSigil(spell){
         a += letterStep*wordGapMult;
       }
       const markCount = angles.length;
-      const runeColor = brightenHsl(bandColor, 1.35); // same brightened shade for every rune mark in this band
+      const runeColor = sourceVariant(bandColor, 1.35, 'bright-135'); // same brightened shade for every rune mark in this band
       const bandGroup = el('g',{});
       root.appendChild(bandGroup);
       angles.forEach((a, i) => {
@@ -640,7 +656,7 @@ function buildSigil(spell){
 
       const bandR = (r+innerR)/2;
       const markCount = Math.min(16, Math.max(5, Math.round(2*Math.PI*bandR/13)));
-      const runeColor = brightenHsl(color, 1.3);
+      const runeColor = sourceVariant(color, 1.3, 'bright-130');
       for(let k=0;k<markCount;k++){
         const a = k*360/markCount;
         const rad = a*Math.PI/180;
@@ -657,7 +673,7 @@ function buildSigil(spell){
 
     const scale = (innerR*0.72)/12;
     const holder = el('g',{transform:`translate(${x.toFixed(2)},${y.toFixed(2)}) scale(${scale.toFixed(3)})`, opacity:0});
-    const iconColor = brightenHsl(color, 1.35);
+    const iconColor = sourceVariant(color, 1.35, 'bright-135');
     let inner;
     if (glyphKey){
       // GLYPHS are drawn in a 24x24 box, so recenter it on the holder's local origin
@@ -728,8 +744,8 @@ function buildSigil(spell){
     };
     const PROFICIENCY_FRAME = {trained:'single', expert:'expert', master:'master', legendary:'legendary', mythic:'mythic'};
     const stationColor = skill => SKILL_TRADITION[skill]
-      ? brightenHsl(tradColorSolid(SKILL_TRADITION[skill]), 1.15)
-      : brightenHsl(colorAt(0), 1.2);
+      ? rememberSourceColour(`station-${SKILL_TRADITION[skill]}`, brightenHsl(tradColorSolid(SKILL_TRADITION[skill]), 1.15))
+      : sourceVariant(colorAt(0), 1.2, 'station-120');
     const halfAngle = halfWidth => Math.asin(Math.min(1, halfWidth/stationR)) * 180/Math.PI;
 
     const plans = [];

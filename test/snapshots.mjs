@@ -4,8 +4,8 @@
 // hashes its markup and animation timeline, and compares the hashes with the baseline in
 // test/sigils.snapshot. It also lets a few sigils finish drawing by themselves and checks their copied
 // images in both display modes, the path that once lost whole bands without any sigil changing, and
-// makes a short animation in each format the browser can handle and plays it back. In parchment it
-// checks the SVG file too. Every symbol must also carry a note for the atlas, and the atlas and help pages
+// makes a short animation in each format the browser can handle and plays it back. In both display modes
+// it checks the SVG file too. Every symbol must also carry a note for the atlas, and the atlas and help pages
 // must load without errors.
 //
 // Usage: npm test              compare with the baseline; exits 1 on any difference
@@ -84,6 +84,41 @@ async function sigilHash(slug){
 // runs in the page, once the sigil has finished drawing: checks the image copy and save would produce
 async function copyProblems(){
   const problems = [];
+  const pixels = async blob => {
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    try {
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+    } finally { URL.revokeObjectURL(url); }
+    const canvas = Object.assign(document.createElement("canvas"), {width:image.naturalWidth, height:image.naturalHeight});
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    return {width:canvas.width, height:canvas.height, data:ctx.getImageData(0, 0, canvas.width, canvas.height).data};
+  };
+  const pixelDifference = async (first, second) => {
+    const [a, b] = await Promise.all([pixels(first), pixels(second)]);
+    if (a.width !== b.width || a.height !== b.height) return `sizes ${a.width}x${a.height} and ${b.width}x${b.height}`;
+    let changed = 0;
+    const sumsA = [0, 0, 0, 0], sumsB = [0, 0, 0, 0];
+    for (let i = 0; i < a.data.length; i += 4){
+      let pixel = 0;
+      for (let channel = 0; channel < 4; channel++) pixel = Math.max(pixel, Math.abs(a.data[i + channel] - b.data[i + channel]));
+      if (pixel > 1) changed++;
+      for (let channel = 0; channel < 3; channel++){
+        sumsA[channel] += a.data[i + channel] * a.data[i + 3] / 255;
+        sumsB[channel] += b.data[i + channel] * b.data[i + 3] / 255;
+      }
+      sumsA[3] += a.data[i + 3]; sumsB[3] += b.data[i + 3];
+    }
+    const count = a.width * a.height;
+    const changedRatio = changed / count;
+    const massDifference = sumsA.reduce((sum, value, i) => sum + Math.abs(value - sumsB[i]), 0) / (count * 255 * 4);
+    // Removing completed draw-on dash attributes changes antialiasing at some stroke seams. Compare both
+    // coverage and premultiplied colour mass so those subpixel differences pass but a changed drawing does not.
+    return changedRatio > 0.04 || massDifference > 0.0002
+      ? `${changed} pixels (${(changedRatio * 100).toFixed(2)}%; colour mass ${(massDifference * 100).toFixed(3)}%)`
+      : null;
+  };
   const { svgString, width, height } = captureSigilSvg();
   const doc = new DOMParser().parseFromString(svgString, "image/svg+xml");
   if (Math.max(width, height) !== EXPORT_MAX) problems.push(`size ${width}x${height}`);
@@ -98,20 +133,83 @@ async function copyProblems(){
   const blob = await renderSigilBlob();
   const bitmap = await createImageBitmap(blob);
   if (bitmap.width !== width || bitmap.height !== height) problems.push(`PNG ${bitmap.width}x${bitmap.height}`);
-  // an inked sigil's SVG file, for programs that ignore CSS: no stylesheet, no filters, every colour a
-  // plain rgb() value, and the paper only when asked for
-  if (document.querySelector(".stage").classList.contains("parchment")){
-    const plain = c => c === "none" || /^rgb\(\d+, \d+, \d+\)$/.test(c); // no hsl(), oklch() or var()
-    for (const ground of [false, true]){
-      const svg = new DOMParser().parseFromString(await sigilSvgFile({ ground }).text(), "image/svg+xml");
-      if (svg.querySelector("parsererror")) { problems.push("SVG doesn't parse"); continue; }
-      if (svg.querySelector("style, filter, [filter], [style]")) problems.push("SVG relies on CSS or filters");
-      const colours = new Set([...svg.querySelectorAll("#sigilRoot [stroke], #sigilRoot [fill]")].flatMap(e => [e.getAttribute("stroke"), e.getAttribute("fill")]).filter(Boolean));
-      const stray = [...colours].filter(c => !plain(c));
-      if (stray.length) problems.push(`SVG colours ${stray.join(", ")}`);
-      if (!svg.querySelector('[data-part="glyph"] [stroke="rgb(163, 48, 31)"], [data-part="skill"] [stroke="rgb(163, 48, 31)"]')) problems.push("SVG has no red sigils");
-      if (!!svg.querySelector("#paper") !== ground) problems.push(ground ? "SVG without its paper" : "SVG with paper unasked");
+  // A saved SVG has no stylesheet, filters or glow. Every colour is a literal hex attribute and every
+  // painted shape carries both roles, with exactly its source palette in metadata. Parchment uses the
+  // reduced inks; dark mode uses the source colours directly.
+  const parchment = document.querySelector(".stage").classList.contains("parchment");
+  if (imageFormat.hidden) problems.push("SVG format hidden");
+  const plain = c => c === "none" || /^#[0-9a-f]{6}$/.test(c);
+  const shapeSelector = "path, line, circle, ellipse, polygon, polyline, rect";
+  const rootShapes = shapeSelector.split(", ").map(name => `#sigilRoot ${name}`).join(", ");
+  const inkRoles = new Set(["arcane", "divine", "occult", "primal", "glyph", "ink-1", "ink-2", "ink-3", "ink-4"]);
+  for (const ground of [false, true]){
+    const svgBlob = sigilSvgFile({ ground });
+    const svg = new DOMParser().parseFromString(await svgBlob.text(), "image/svg+xml");
+    if (svg.querySelector("parsererror")) { problems.push("SVG doesn't parse"); continue; }
+    if (svg.querySelector("style, filter, [filter], [style]")) problems.push("SVG relies on CSS or filters");
+    if (svg.querySelector("#sigilRoot [color]")) problems.push("SVG retains color attributes");
+    const colours = new Set([...svg.querySelectorAll("#sigilRoot [stroke], #sigilRoot [fill]")].flatMap(e => [e.getAttribute("stroke"), e.getAttribute("fill")]).filter(Boolean));
+    const stray = [...colours].filter(c => !plain(c));
+    if (stray.length) problems.push(`SVG colours ${stray.join(", ")}`);
+    if (parchment && !svg.querySelector('[data-part="glyph"] [stroke="#a3301f"], [data-part="skill"] [stroke="#a3301f"]')) problems.push("SVG has no red sigils");
+
+    const painted = [...svg.querySelectorAll(rootShapes)].filter(e =>
+      ["stroke", "fill"].some(prop => e.hasAttribute(prop) && e.getAttribute(prop) !== "none"));
+    const untagged = painted.filter(e => !inkRoles.has(e.getAttribute("data-ink")) || !e.hasAttribute("data-colour"));
+    if (untagged.length) problems.push(`SVG has ${untagged.length} painted shapes without valid roles`);
+    if (parchment){
+      const expectedInks = new Map([...Object.entries(TRAD_INK).map(([role, colour]) => [role, exportColourHex(colour)]), ["glyph", PARCHMENT.red]]);
+      for (const shape of painted){
+        const role = shape.getAttribute("data-ink");
+        for (const prop of ["stroke", "fill"]){
+          const colour = shape.getAttribute(prop);
+          if (!colour || colour === "none") continue;
+          if (!expectedInks.has(role)) expectedInks.set(role, colour);
+          if (expectedInks.get(role) !== colour) problems.push(`SVG ink role ${role} has inconsistent colours`);
+        }
+      }
     }
+
+    const metadataBlocks = svg.querySelectorAll('metadata#spell-sigil-palette[data-format="application/json"]');
+    const metadata = metadataBlocks[0];
+    let palette = null;
+    try { palette = metadata && JSON.parse(metadata.textContent); } catch {}
+    if (metadataBlocks.length !== 1 || !palette || palette.version !== 1 || !Array.isArray(palette.colours)) problems.push("SVG has invalid palette metadata");
+    else {
+      const entries = new Map();
+      for (const entry of palette.colours){
+        if (!entry || typeof entry.id !== "string" || !/^#[0-9a-f]{6}$/.test(entry.source || "") || entries.has(entry.id)){
+          problems.push("SVG has an invalid or duplicate palette entry");
+          continue;
+        }
+        entries.set(entry.id, entry.source);
+      }
+      const used = new Set(painted.map(e => e.getAttribute("data-colour")).filter(Boolean));
+      if ([...used].some(id => !entries.has(id)) || [...entries.keys()].some(id => !used.has(id)))
+        problems.push("SVG palette metadata and data-colour roles differ");
+      const available = new Set(), changed = new Set();
+      for (const shape of painted){
+        const source = entries.get(shape.getAttribute("data-colour"));
+        if (!source) continue;
+        for (const prop of ["stroke", "fill"]){
+          if (!shape.hasAttribute(prop) || shape.getAttribute(prop) === "none") continue;
+          if (!parchment && shape.getAttribute(prop) !== source) problems.push("Dark SVG does not use its source palette");
+          shape.setAttribute(prop, source);
+          if (shape.getAttribute(prop) !== source) problems.push("SVG source palette could not be applied");
+          available.add(prop);
+          const replacement = source === "#010203" ? "#fefdfc" : "#010203";
+          if (shape.getAttribute(prop) !== replacement) changed.add(prop);
+          shape.setAttribute(prop, replacement);
+        }
+      }
+      if ([...available].some(prop => !changed.has(prop))) problems.push("SVG custom palette does not update every painted property");
+    }
+    const backgroundId = parchment ? "paper" : "ground";
+    if (!!svg.querySelector(`#${backgroundId}`) !== ground) problems.push(ground ? "SVG without its background" : "SVG with background unasked");
+    const expectedBlob = parchment ? await renderSigilBlob({ ground })
+      : new Blob([sigilSvgClone({ground, tint:false}).svgString], {type:"image/svg+xml"});
+    const difference = await pixelDifference(expectedBlob, svgBlob);
+    if (difference) problems.push(`SVG differs from ${parchment ? "parchment PNG" : "unglowed dark image"}: ${difference}`);
   }
   return [...new Set(problems)];
 }
