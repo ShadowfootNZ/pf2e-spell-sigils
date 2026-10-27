@@ -78,7 +78,18 @@ async function sigilHash(slug){
     ["stroke", "fill", "color"].some(prop => /^hsl/.test(e.getAttribute(prop) || "")) && !e.closest('[data-ink], [data-part="halos"], .comet')).length;
   text = text.replace(/-?\d+\.\d+/g, n => (Math.round(+n * 100) / 100).toString());
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return { hash: [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, "0")).join(""), inkless };
+  const current = SPELLS.find(s => s.slug === slug);
+  const inscriptionGroups = [...svg.querySelectorAll('[data-part="ipa"]')];
+  return {
+    hash: [...new Uint8Array(digest)].slice(0, 8).map(b => b.toString(16).padStart(2, "0")).join(""),
+    inkless,
+    spellIpa: inscriptionGroups.filter(e => e.dataset.ipaKind === 'spell').map(e => e.dataset.ipaToken),
+    traitIpa: inscriptionGroups.filter(e => e.dataset.ipaKind === 'trait').map(e => e.dataset.ipaToken),
+    ipaPaths: inscriptionGroups.flatMap(e => [...e.querySelectorAll('path')]).length,
+    textElements: svg.querySelectorAll('text, textPath').length,
+    expectedSpellIpa: current.ipa || [],
+    expectedTraitIpa: current.traits.filter(trait => GLYPHS[trait]).map(trait => IPA_TRAITS[trait]),
+  };
 }
 
 // runs in the page, once the sigil has finished drawing: checks the image copy and save would produce
@@ -244,16 +255,25 @@ try {
     ...Object.entries(RUNES).flatMap(([t, list]) => list.map((s, i) => [`${t} rune #${i + 1}`, s])),
   ].filter(([, s]) => typeof s.note !== "string" || !s.note.trim() || typeof s.draw !== "function").map(([name]) => name));
   if (symbolProblems.length){ console.log("Symbols without a note or a drawing:", symbolProblems.join(", ")); failed = true; }
-  const hashes = new Map(), inkless = [];
+  const hashes = new Map(), inkless = [], inscriptionProblems = [];
   for (let i = 0; i < slugs.length; i++){
     if (i && i % RELOAD_EVERY === 0) await open();
     const built = await page.evaluate(slug => window.__sigilHash(slug), slugs[i]);
     hashes.set(slugs[i], built.hash);
     if (built.inkless) inkless.push(`${slugs[i]} (${built.inkless})`);
+    const sameValues = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+    if (!sameValues(built.spellIpa, built.expectedSpellIpa))
+      inscriptionProblems.push(`${slugs[i]} spell IPA ${JSON.stringify(built.spellIpa)} instead of ${JSON.stringify(built.expectedSpellIpa)}`);
+    if (!sameValues([...built.traitIpa].sort(), [...built.expectedTraitIpa].sort()))
+      inscriptionProblems.push(`${slugs[i]} trait IPA ${JSON.stringify(built.traitIpa)} instead of ${JSON.stringify(built.expectedTraitIpa)}`);
+    if (built.ipaPaths === 0 && (built.expectedSpellIpa.length || built.expectedTraitIpa.length))
+      inscriptionProblems.push(`${slugs[i]} has no IPA paths`);
+    if (built.textElements) inscriptionProblems.push(`${slugs[i]} contains live text elements`);
   }
   await page.close();
   console.log(`Built ${hashes.size} sigils in ${Math.round((Date.now() - started)/1000)}s.`);
   if (inkless.length){ console.log(`Parts with no parchment ink in ${inkless.length} sigils:`, inkless.slice(0, 20).join(", ")); failed = true; }
+  if (inscriptionProblems.length){ console.log(`IPA inscription problems (${inscriptionProblems.length}):`, inscriptionProblems.slice(0, 20).join("; ")); failed = true; }
 
   const old = new Map();
   let oldVersion = null;

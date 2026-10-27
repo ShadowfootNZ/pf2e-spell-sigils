@@ -2,7 +2,7 @@
 
 // Bumped whenever a code change redraws existing sigils, and shown in the page's footer, so a saved image
 // can be matched to the drawing rules that made it. test/snapshots.mjs checks it against the baseline
-const SIGIL_VERSION = 1;
+const SIGIL_VERSION = 2;
 
 /* ---------------- the sigil's clock ---------------- */
 // Comets, the glow flash and the idle timers ask this clock for the time, for frames and for delays,
@@ -332,6 +332,26 @@ function energyLoop(pathEl, color, speed){
 
 // a ritual's caster stations ring sits outside the ring medallions, so a ritual is drawn at this scale
 const RITUAL_SCALE = 0.78;
+// Gentium outlines in data/ipa-shapes.json are emitted by hb-view at one eighth of their font-unit
+// coordinates. The paths are placed directly in the sigil, so a saved SVG has no font dependency.
+// Gentium's lowercase forms are less tall than the existing runes at the same em size. These sizes make
+// the inscriptions read as part of the same band, while leaving room for the longest current readings.
+const IPA_NAME_SIZE = 12;
+const IPA_TRAIT_SIZE = 10;
+// A Gentium outline is filled, while a rune is a one-unit line. A small matching outline gives the
+// inscriptions enough weight to belong to the same drawn vocabulary without closing their counters.
+const IPA_STROKE_WIDTH = 0.6;
+// Glyphs rise much farther above their baseline than they descend. Pull each baseline inward so the
+// visible letterforms, rather than the baseline, sit in the centre of their writing band.
+const IPA_NAME_INSET = 3.5;
+const IPA_TRAIT_INSET = 2.5;
+// hb-shape has already applied Gentium's own kerning and positioning. Extra tracking made IPA words look
+// less like the surrounding runes, so source tokens retain the font's natural letter spacing.
+const IPA_TRACKING = 0;
+// Source-token boundaries are written-word breaks, not loose letter tracking. They need to survive the
+// curve and bright outline at ordinary display size; the larger clearance also keeps runes out of a label.
+const IPA_TOKEN_GAP = 6.5;
+const IPA_EDGE_GAP = 10;
 // the traditions a ritual is colored and written by: its own when it has any, otherwise those of the
 // magical skills its checks offer (SKILL_TRADITION), primary check first, in order of first appearance
 function ritualTraditions(spell){
@@ -403,6 +423,9 @@ function buildSigil(spell){
   // Focus bands keep their writing but omit ruled lines and double the letter spacing.
   const isFocusSpell = spell.category === 'focus';
   const rank = spell.rank;
+  // An ordinary cantrip keeps its plain outer boundary. Its name occupies a restrained middle band,
+  // rather than promoting the outer boundary to a full rank-one writing band.
+  const hasCantripNameOrbit = rank === 0 && !isFocusSpell && spell.traditions.length > 0;
   const rankForScale = Math.min(rank, 10);
   const jitter1 = () => Math.floor(rng()*3)-1; // -1, 0, or 1 — a small per-spell nudge within a rank's range,
                                                 // so spells sharing a rank aren't the literal same skeleton
@@ -505,6 +528,188 @@ function buildSigil(spell){
     return ringPlan.some(slot => angDiff(angleDeg, slot.angleDeg) < Math.max(8, Math.asin(Math.min(1, slot.r/outerR))*(180/Math.PI)*1.6));
   }
 
+  const ipaUnitsPerEm = IPA_SHAPES && IPA_SHAPES.font && IPA_SHAPES.font.unitsPerEm;
+  function ipaToken(ipa){
+    const shaped = IPA_SHAPES && IPA_SHAPES.tokens && IPA_SHAPES.tokens[ipa];
+    return shaped && Array.isArray(shaped.glyphs) && Number.isFinite(shaped.advance) ? shaped : null;
+  }
+  function ipaWidth(ipa, size){
+    const shaped = ipaToken(ipa);
+    if (!shaped || !ipaUnitsPerEm) return null;
+    return shaped.advance * size / ipaUnitsPerEm + Math.max(0, shaped.glyphs.length - 1) * IPA_TRACKING;
+  }
+  // Writes a shaped token clockwise along a circle. Each glyph has its own tangent, which keeps the
+  // inscription curved without relying on <textPath>, installed fonts, or browser-specific text layout.
+  function appendIpaOnCircle(parent, ipa, {x, y, radius, startAngle, size, color, kind}){
+    const shaped = ipaToken(ipa);
+    if (!shaped || !ipaUnitsPerEm) return null;
+    const group = el('g', {fill:color, stroke:color, color, 'stroke-width':IPA_STROKE_WIDTH,
+      'stroke-linejoin':'round', 'paint-order':'stroke fill', opacity:0, 'data-part':'ipa', 'data-ipa-kind':kind, 'data-ipa-token':ipa});
+    const fontScale = size / ipaUnitsPerEm * 8;
+    shaped.glyphs.forEach(([name, advance, dx, dy], index) => {
+      const outlines = IPA_SHAPES.glyphs[name];
+      if (!outlines) return;
+      const pen = (shaped.glyphs.slice(0, index).reduce((total, glyph) => total + glyph[1], 0) + dx) * size / ipaUnitsPerEm + index * IPA_TRACKING;
+      const angle = startAngle + pen / radius * 180 / Math.PI;
+      const rad = angle * Math.PI / 180;
+      const gx = x + (radius - dy * size / ipaUnitsPerEm) * Math.cos(rad);
+      const gy = y + (radius - dy * size / ipaUnitsPerEm) * Math.sin(rad);
+      const glyph = el('g', {transform:`translate(${gx.toFixed(3)},${gy.toFixed(3)}) rotate(${(angle + 90).toFixed(3)}) scale(${fontScale.toFixed(6)})`});
+      outlines.forEach(d => glyph.appendChild(el('path', {d})));
+      group.appendChild(glyph);
+    });
+    parent.appendChild(group);
+    return group;
+  }
+  // The outer band is split at ring medallions. A whole title is centred as close as possible to the top
+  // of the image, where it can be read before the viewer follows the rest of the circle. If medallions
+  // prevent one uninterrupted inscription, complete source tokens flow clockwise through later free arcs.
+  // A title that cannot fit leaves the original rune band intact rather than truncating it.
+  function outerIpaLayout(radius){
+    if (!(spell.rank > 0 || isFocusSpell) || !Array.isArray(spell.ipa) || !spell.ipa.length) return null;
+    const widths = spell.ipa.map(ipa => ipaWidth(ipa, IPA_NAME_SIZE));
+    if (widths.some(width => width == null)) return null;
+    const begin = baseRot, end = baseRot + 360;
+    const blocked = ringPlan.map(slot => {
+      const half = Math.max(8, Math.asin(Math.min(1, slot.r / outerR)) * 180 / Math.PI * 1.6);
+      const centre = slot.angleDeg + Math.round((begin + 180 - slot.angleDeg) / 360) * 360;
+      return [Math.max(begin, centre - half), Math.min(end, centre + half)];
+    }).filter(([from, to]) => to > from).sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    blocked.forEach(([from, to]) => {
+      const previous = merged[merged.length - 1];
+      if (previous && from <= previous[1]) previous[1] = Math.max(previous[1], to);
+      else merged.push([from, to]);
+    });
+    const arcs = [];
+    let cursor = begin;
+    merged.forEach(([from, to]) => {
+      if (from > cursor) arcs.push([cursor, from]);
+      cursor = Math.max(cursor, to);
+    });
+    if (cursor < end) arcs.push([cursor, end]);
+
+    const degreesFor = distance => distance / radius * 180 / Math.PI;
+    const edge = degreesFor(IPA_EDGE_GAP);
+    const tokenGap = degreesFor(IPA_TOKEN_GAP);
+    const fullSpan = widths.reduce((total, width) => total + degreesFor(width), 0) + tokenGap*(widths.length - 1);
+    // Select the occurrence of -90° that falls within this unwrapped turn of the band.
+    const top = -90 + 360*Math.ceil((begin + 90) / 360);
+    const fullChoices = arcs.map(([from, to], arcIndex) => {
+      const first = from + edge, last = to - edge - fullSpan;
+      if (last < first) return null;
+      const ideal = top - fullSpan/2;
+      const start = Math.max(first, Math.min(last, ideal));
+      return {arcIndex, start, distance:Math.abs(start + fullSpan/2 - top)};
+    }).filter(Boolean).sort((a, b) => a.distance - b.distance || a.start - b.start);
+    if (fullChoices.length){
+      const placed = [];
+      let start = fullChoices[0].start;
+      spell.ipa.forEach((ipa, i) => {
+        const end = start + degreesFor(widths[i]);
+        placed.push({ipa, start, end, arcIndex:fullChoices[0].arcIndex});
+        start = end + tokenGap;
+      });
+      return placed;
+    }
+
+    // No one arc can carry the full inscription. Begin in the free arc at or clockwise from the top,
+    // then continue through complete tokens, wrapping once if necessary.
+    const firstArc = arcs.findIndex(([, to]) => to > top);
+    const startIndex = firstArc < 0 ? 0 : firstArc;
+    const orderedArcs = arcs.slice(startIndex).concat(arcs.slice(0, startIndex).map(([from, to]) => [from+360, to+360]));
+    const placed = [];
+    let arcIndex = 0;
+    for (let i = 0; i < spell.ipa.length; i++){
+      const width = widths[i];
+      while (arcIndex < orderedArcs.length){
+        const [from, to] = orderedArcs[arcIndex];
+        const used = placed.length && placed[placed.length - 1].arcIndex === arcIndex
+          ? placed[placed.length - 1].end + tokenGap
+          : Math.max(from + edge, arcIndex === 0 ? top : -Infinity);
+        const tokenEnd = used + degreesFor(width);
+        if (tokenEnd + edge <= to){
+          placed.push({ipa:spell.ipa[i], start:used, end:tokenEnd, arcIndex});
+          break;
+        }
+        arcIndex++;
+      }
+      if (placed.length !== i + 1) return null;
+    }
+    return placed;
+  }
+
+  // Unlike the outermost rank band, a cantrip's middle orbit is safely inside its medallions. Its whole
+  // title can therefore stay together and centred at the visual top, rather than being split across arcs.
+  function cantripIpaLayout(radius){
+    if (!hasCantripNameOrbit || !Array.isArray(spell.ipa) || !spell.ipa.length) return null;
+    const widths = spell.ipa.map(ipa => ipaWidth(ipa, IPA_NAME_SIZE));
+    if (widths.some(width => width == null)) return null;
+    const degreesFor = distance => distance / radius * 180 / Math.PI;
+    const tokenGap = degreesFor(IPA_TOKEN_GAP);
+    const fullSpan = widths.reduce((total, width) => total + degreesFor(width), 0) + tokenGap*(widths.length - 1);
+    let start = -90 - fullSpan/2;
+    return spell.ipa.map((ipa, i) => {
+      const end = start + degreesFor(widths[i]);
+      const token = {ipa, start, end};
+      start = end + tokenGap;
+      return token;
+    });
+  }
+
+  // A small ring should read as a sequence of short runic words, like the main bands, rather than an
+  // evenly spaced decorative border. The angle pattern uses its own seed; callers keep control of rune
+  // choice so adding a new named band need not disturb the spell's established random stream.
+  function clusteredRuneAngles(markCount, startAngle, spanAngle, key){
+    const local = mulberry32(hashString(`${spell.slug}:${key}:rune-words`));
+    const words = [];
+    let remaining = markCount;
+    while (remaining){
+      let length;
+      if (remaining <= 4) length = remaining;
+      else {
+        length = 2 + Math.floor(local()*3); // 2–4 marks per word
+        if (remaining - length === 1) length--;
+      }
+      words.push({length, gap:0.9 + local()*0.55});
+      remaining -= length;
+    }
+    const units = markCount + words.reduce((total, word) => total + word.gap, 0);
+    const cell = spanAngle / units;
+    const angles = [];
+    let angle = startAngle;
+    words.forEach(word => {
+      for(let i=0; i<word.length; i++){
+        angles.push(angle);
+        angle += cell;
+      }
+      angle += word.gap*cell;
+    });
+    return angles;
+  }
+  function appendClusteredRunes(parent, {key, x, y, outerR, innerR, color, markCount, labelHalfAngle=0,
+    runePicker=pickRune, delay, spread=300, markScale}){
+    const bandR = (outerR + innerR)/2;
+    const angles = clusteredRuneAngles(markCount, -90 + labelHalfAngle, 360 - labelHalfAngle*2, key);
+    const scale = markScale == null ? (outerR-innerR)*0.42/4 : markScale;
+    let end = delay;
+    angles.forEach((a, i) => {
+      const rad = a*Math.PI/180;
+      const mx = x + bandR*Math.cos(rad), my = y + bandR*Math.sin(rad);
+      const holder = el('g',{transform:`translate(${mx.toFixed(2)},${my.toFixed(2)}) rotate(${(a+90).toFixed(1)}) scale(${scale.toFixed(3)})`, opacity:0, stroke:color, color, 'stroke-width':(1/scale).toFixed(3), fill:'none', 'stroke-linecap':'round'});
+      runeMark(runePicker(), holder);
+      parent.appendChild(holder);
+      end = Math.max(end, push(holder, 150, 'fade', delay + 200 + i*(spread/markCount)));
+    });
+    return end;
+  }
+
+  const centerReading = centerGlyph && IPA_TRAITS[centerGlyph];
+  const centerWidth = centerReading && ipaWidth(centerReading, IPA_TRAIT_SIZE);
+  // At ranks 7–10 the third band takes the place of a separate containment circle when a trait is
+  // centred: its two rules become the named centre band, instead of overlapping it with generic runes.
+  const centerUsesInnerBand = !isFocusSpell && bandCount === 3 && centerWidth != null;
+
   let outer = null, innerBorder = null;
 
   if (bandCount === 0){
@@ -512,6 +717,50 @@ function buildSigil(spell){
     outer = el('circle',{cx,cy,r:outerR, fill:'none', stroke:colorAt(0), 'stroke-width':2.2});
     root.appendChild(outer);
     t = push(outer, 900, 'stroke', t);
+    pulseables.push({el:outer, base:1});
+
+    if (hasCantripNameOrbit){
+      // This restrained middle band makes a place for the cantrip's name without turning its outer
+      // boundary into a rank-one band. Its two rules keep the writing clear of the linework.
+      const sectionStart = t;
+      let sectionEnd = t;
+      const orbitOuterR = bandRadii[1];
+      const orbitInnerR = orbitOuterR - 12;
+      const orbitWritingR = (orbitOuterR + orbitInnerR) / 2;
+      const writingR = orbitWritingR - IPA_NAME_INSET;
+      const inscription = cantripIpaLayout(writingR);
+      const bandColor = colorAt(0);
+      const runeColor = sourceVariant(bandColor, 1.35, 'bright-135');
+      const orbitOuter = el('circle',{cx,cy,r:orbitOuterR, fill:'none', stroke:bandColor, 'stroke-width':1.8});
+      root.appendChild(orbitOuter);
+      sectionEnd = Math.max(sectionEnd, push(orbitOuter, 800, 'stroke', sectionStart));
+      pulseables.push({el:orbitOuter, base:1});
+      const orbitInner = el('circle',{cx,cy,r:orbitInnerR, fill:'none', stroke:bandColor, 'stroke-width':1, opacity:0.78});
+      root.appendChild(orbitInner);
+      sectionEnd = Math.max(sectionEnd, push(orbitInner, 700, 'stroke', sectionStart));
+      pulseables.push({el:orbitInner, base:0.78});
+
+      const fullHalfAngle = inscription ? (inscription[inscription.length - 1].end - inscription[0].start)/2 : 0;
+      const labelHalfAngle = inscription ? fullHalfAngle + IPA_EDGE_GAP / writingR * 180 / Math.PI : 0;
+      // This independent picker preserves the cantrip's pre-existing random stream for its medallions.
+      const local = mulberry32(hashString(`${spell.slug}:cantrip-name-orbit:runes`));
+      const runePicker = () => runeVocab[Math.floor(local()*runeVocab.length)];
+      const markCount = Math.min(48, Math.max(18, Math.round(2*Math.PI*orbitWritingR/11)));
+      sectionEnd = Math.max(sectionEnd, appendClusteredRunes(root, {
+        key:'cantrip-name-orbit', x:cx, y:cy, outerR:orbitOuterR, innerR:orbitInnerR,
+        color:runeColor, markCount, labelHalfAngle, runePicker, delay:sectionStart, spread:650, markScale:0.95,
+      }));
+      if (inscription){
+        inscription.forEach((token, i) => {
+          const reading = appendIpaOnCircle(root, token.ipa, {
+            x:cx, y:cy, radius:writingR, startAngle:token.start, size:IPA_NAME_SIZE, color:runeColor, kind:'spell',
+          });
+          if (reading)
+            sectionEnd = Math.max(sectionEnd, push(reading, 280, 'fade', sectionStart + (i + 0.5) * 650 / inscription.length));
+        });
+      }
+      t = sectionEnd;
+    }
     reserveSatelliteSlot();
   } else {
     // Each band is a double ring with script-like marks between its boundaries.
@@ -523,6 +772,30 @@ function buildSigil(spell){
       const bandColor = colorAt(b);
       // the band's ruled outer and inner lines; a focus band skips both and keeps only its writing
       const innerR = R - 12;
+      const writingR = (R + innerR) / 2;
+      const ipaWritingR = writingR - IPA_NAME_INSET;
+      const outerIpa = b === 0 ? outerIpaLayout(ipaWritingR) : null;
+      // Source-token spaces belong to the inscription, rather than being an invitation to draw a rune.
+      // A medallion-separated continuation forms its own range, so that only the normal medallion gap
+      // divides the writing. Ranges can cross this turn's 360° boundary, hence the shifted comparison.
+      const outerIpaRanges = [];
+      if (outerIpa){
+        const edge = IPA_EDGE_GAP / ipaWritingR * 180 / Math.PI;
+        outerIpa.forEach(token => {
+          const previous = outerIpaRanges[outerIpaRanges.length - 1];
+          if (previous && previous.arcIndex === token.arcIndex) previous.to = token.end + edge;
+          else outerIpaRanges.push({arcIndex:token.arcIndex, from:token.start - edge, to:token.end + edge});
+        });
+      }
+      const inOuterIpaRange = a => outerIpaRanges.some(range => {
+        const shift = 360*Math.round((a - (range.from + range.to)/2)/360);
+        return a >= range.from + shift && a <= range.to + shift;
+      });
+      const isCenterTraitBand = centerUsesInnerBand && b === 2;
+      const centerTraitWritingR = writingR - IPA_TRAIT_INSET;
+      const centerTraitHalfAngle = isCenterTraitBand
+        ? (centerWidth/2 + IPA_EDGE_GAP) / centerTraitWritingR * 180 / Math.PI
+        : 0;
       let bandOuter = null, bandInner = null;
       if (!isFocusSpell){
         bandOuter = el('circle',{cx,cy,r:R, fill:'none', stroke:bandColor, 'stroke-width':2.2});
@@ -556,14 +829,44 @@ function buildSigil(spell){
       root.appendChild(bandGroup);
       angles.forEach((a, i) => {
         if (b===0 && nearRingSlot(((a%360)+360)%360)) return; // leave a gap where a ring medallion overlaps the outermost band
+        if (inOuterIpaRange(a)){
+          // A complete phrase, including the spaces between its source tokens, replaces these marks.
+          // Preserve the random stream so later geometry, colours and runes do not move.
+          rng();
+          pickRune();
+          return;
+        }
+        if (isCenterTraitBand && angDiff(a, -90) <= centerTraitHalfAngle){
+          // The trait name is the word occupying this part of the inner band. Consume the mark's
+          // original random choices so the rest of the sigil retains its existing deterministic stream.
+          rng();
+          pickRune();
+          return;
+        }
         const rad = a*Math.PI/180;
-        const br = (R+innerR)/2;
+        const br = writingR;
         const bx = cx+br*Math.cos(rad), by = cy+br*Math.sin(rad);
         const holder = el('g',{transform:`translate(${bx.toFixed(2)},${by.toFixed(2)}) rotate(${(a+90).toFixed(1)}) scale(${(0.75+rng()*0.4).toFixed(2)})`, opacity:0, stroke:runeColor, color:runeColor, 'stroke-width':1, fill:'none', 'stroke-linecap':'round'});
         runeMark(pickRune(), holder);
         bandGroup.appendChild(holder);
         sectionEnd = Math.max(sectionEnd, push(holder, 180, 'fade', sectionStart + i*(650/markCount)));
       });
+      if (outerIpa){
+        outerIpa.forEach((token, i) => {
+          const inscription = appendIpaOnCircle(bandGroup, token.ipa, {
+            x:cx, y:cy, radius:ipaWritingR, startAngle:token.start, size:IPA_NAME_SIZE, color:runeColor, kind:'spell',
+          });
+          if (inscription)
+            sectionEnd = Math.max(sectionEnd, push(inscription, 280, 'fade', sectionStart + (i + 0.5) * 650 / outerIpa.length));
+        });
+      }
+      if (isCenterTraitBand){
+        const start = -90 - centerWidth / centerTraitWritingR * 90 / Math.PI;
+        const inscription = appendIpaOnCircle(bandGroup, centerReading, {
+          x:cx, y:cy, radius:centerTraitWritingR, startAngle:start, size:IPA_TRAIT_SIZE, color:runeColor, kind:'trait',
+        });
+        if (inscription) sectionEnd = Math.max(sectionEnd, push(inscription, 220, 'fade', sectionStart + 260));
+      }
       t = sectionEnd;
       if (b === 0){
         outer = bandOuter; innerBorder = bandInner; // null for focus spells, so their idle comets ride only the polygon
@@ -657,15 +960,26 @@ function buildSigil(spell){
       const bandR = (r+innerR)/2;
       const markCount = Math.min(16, Math.max(5, Math.round(2*Math.PI*bandR/13)));
       const runeColor = sourceVariant(color, 1.3, 'bright-130');
-      for(let k=0;k<markCount;k++){
-        const a = k*360/markCount;
-        const rad = a*Math.PI/180;
-        const mx = x + bandR*Math.cos(rad), my = y + bandR*Math.sin(rad);
-        const markScale = (r-innerR) * 0.42 / 4; // maps the rune's local ~8-unit box to most of the band's width
-        const mHolder = el('g',{transform:`translate(${mx.toFixed(2)},${my.toFixed(2)}) rotate(${(a+90).toFixed(1)}) scale(${markScale.toFixed(3)})`, opacity:0, stroke:runeColor, color:runeColor, 'stroke-width':(1/markScale).toFixed(3), fill:'none', 'stroke-linecap':'round'});
-        runeMark(pickRune(), mHolder);
-        root.appendChild(mHolder);
-        discEnd = Math.max(discEnd, push(mHolder, 150, 'fade', delay + 200 + k*(300/markCount)));
+      const traitReading = glyphKey && IPA_TRAITS[glyphKey];
+      const traitWidth = traitReading && ipaWidth(traitReading, IPA_TRAIT_SIZE);
+      const traitWritingR = bandR - IPA_TRAIT_INSET;
+      const hasTraitIpa = traitWidth != null && traitWidth + IPA_EDGE_GAP*2 <= 2*Math.PI*traitWritingR;
+      // Centre a trait name at the top of its medallion, leaving its normal mini-runes in the rest of
+      // the band. The clear area is only as wide as the reading plus its neighbouring letter space.
+      const traitHalfAngle = hasTraitIpa
+        ? (traitWidth/2 + IPA_EDGE_GAP) / traitWritingR * 180 / Math.PI
+        : 0;
+      discEnd = Math.max(discEnd, appendClusteredRunes(root, {
+        key:`medallion:${glyphKey || 'filler'}:${x.toFixed(1)}:${y.toFixed(1)}`,
+        x, y, outerR:r, innerR, color:runeColor, markCount, labelHalfAngle:traitHalfAngle,
+        runePicker:pickRune, delay,
+      }));
+      if (hasTraitIpa){
+        const start = -90 - traitWidth / traitWritingR * 90 / Math.PI;
+        const inscription = appendIpaOnCircle(root, traitReading, {
+          x, y, radius:traitWritingR, startAngle:start, size:IPA_TRAIT_SIZE, color:runeColor, kind:'trait',
+        });
+        if (inscription) discEnd = Math.max(discEnd, push(inscription, 220, 'fade', delay + 200));
       }
     }
 
@@ -696,17 +1010,48 @@ function buildSigil(spell){
     const sectionStart = t;
     let sectionEnd = Math.max(sectionStart, medallion(cx, cy, centerR, colorAt(0), centerGlyph, sectionStart, false, false, false));
 
-    // the containment ring appears next. Normally it sits a fixed 16px outside the (now-invisible) center
-    // medallion radius, but at 3 bands that nearly touches the innermost band — so there it expands to
-    // align with that band's own outer edge instead.
+    // The containment ring normally sits 16px outside the invisible centre-medallion radius. At three
+    // bands its outer rule is already drawn as the innermost named band, so drawing it again would leave
+    // a duplicate circle and generic runes competing with the centred trait.
     const centerRingR = bandCount === 3 ? bandRadii[2] : centerR+16;
-    // colorAt(2), not (0) — see the central-polygon comment above: this ring always draws regardless of
-    // rank, so it claims its own guaranteed-coverage slot rather than repeating band 0's color
-    const centerRing = el('circle',{cx,cy,r:centerRingR, fill:'none', stroke:colorAt(2), 'stroke-width':1, opacity:0.7});
-    root.appendChild(centerRing);
-    const ringEnd = push(centerRing, 500, 'stroke', sectionEnd);
-    pulseables.push({el:centerRing, base:0.7});
-    sectionEnd = Math.max(sectionEnd, ringEnd);
+    if (!centerUsesInnerBand){
+      // colorAt(2), not (0) — see the central-polygon comment above: this ring always draws regardless
+      // of rank, so it claims its own guaranteed-coverage slot rather than repeating band 0's color.
+      const ringStart = sectionEnd;
+      const centerRing = el('circle',{cx,cy,r:centerRingR, fill:'none', stroke:colorAt(2), 'stroke-width':1, opacity:0.7});
+      root.appendChild(centerRing);
+      const ringEnd = push(centerRing, 500, 'stroke', ringStart);
+      pulseables.push({el:centerRing, base:0.7});
+      sectionEnd = Math.max(sectionEnd, ringEnd);
+
+      if (centerWidth != null){
+        // A centred trait below rank 7 receives its own named double-ring band. It deliberately follows
+        // the satellite grammar: a top label and clusters of filler runes, with the glyph in the middle.
+        const centerInnerR = centerRingR - 12;
+        const centerInner = el('circle',{cx,cy,r:centerInnerR, fill:'none', stroke:colorAt(2), 'stroke-width':1, opacity:0.75});
+        root.appendChild(centerInner);
+        sectionEnd = Math.max(sectionEnd, push(centerInner, 350, 'stroke', ringStart));
+        pulseables.push({el:centerInner, base:0.75});
+
+        const centerBandR = (centerRingR + centerInnerR)/2;
+        const centerTextR = centerBandR - IPA_TRAIT_INSET;
+        const centerHalfAngle = (centerWidth/2 + IPA_EDGE_GAP) / centerTextR * 180 / Math.PI;
+        const centerRuneColor = sourceVariant(colorAt(0), 1.3, 'bright-130');
+        const centerMarkCount = Math.min(32, Math.max(10, Math.round(2*Math.PI*centerBandR/13)));
+        const local = mulberry32(hashString(`${spell.slug}:center-named-band:runes`));
+        const centerRunePicker = () => runeVocab[Math.floor(local()*runeVocab.length)];
+        sectionEnd = Math.max(sectionEnd, appendClusteredRunes(root, {
+          key:'center-named-band', x:cx, y:cy, outerR:centerRingR, innerR:centerInnerR,
+          color:centerRuneColor, markCount:centerMarkCount, labelHalfAngle:centerHalfAngle,
+          runePicker:centerRunePicker, delay:ringStart, spread:420, markScale:0.95,
+        }));
+        const start = -90 - centerWidth / centerTextR * 90 / Math.PI;
+        const inscription = appendIpaOnCircle(root, centerReading, {
+          x:cx, y:cy, radius:centerTextR, startAngle:start, size:IPA_TRAIT_SIZE, color:centerRuneColor, kind:'trait',
+        });
+        if (inscription) sectionEnd = Math.max(sectionEnd, push(inscription, 220, 'fade', ringStart + 220));
+      }
+    }
     t = sectionEnd;
   }
 

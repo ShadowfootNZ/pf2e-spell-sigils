@@ -334,7 +334,18 @@ async function fetchJson(url){
   return res.json();
 }
 async function init(){
-  const [spells, classes] = await Promise.all([fetchJson('data/spells.json'), fetchJson('data/classes.json')]);
+  const [spells, classes, ipaShapes, ipaTraits] = await Promise.all([
+    fetchJson('data/spells.json'),
+    fetchJson('data/classes.json'),
+    fetchJson('data/ipa-shapes.json'),
+    fetchJson('data/ipa-traits.json'),
+  ]);
+  if (ipaShapes.version !== 1 || !ipaShapes.font || !ipaShapes.glyphs || !ipaShapes.tokens)
+    throw new Error('The IPA shape data is invalid.');
+  if (ipaTraits.version !== 1 || !ipaTraits.traits)
+    throw new Error('The trait IPA data is invalid.');
+  IPA_SHAPES = ipaShapes;
+  IPA_TRAITS = ipaTraits.traits;
   classes.forEach(c => { FOCUS_CLASS_HUE[c.name] = c.hue; });
   SPELLS = spells;
   buildClassFilters();

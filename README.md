@@ -18,10 +18,16 @@ Search or filter the spell list and pick a spell. Export can copy, save or share
 
 ## Updating the spell data
 
-The spell data lives in `data/spells.json`, separate from the code. `refresh-data.mjs` rebuilds it from the pf2e compendium and prints every spell it adds, removes or changes. It needs Node.js and git.
+The spell data lives in `data/spells.json`, separate from the code. `refresh-data.mjs` rebuilds it from the pf2e compendium and prints every spell it adds, removes or changes. It needs Node.js, git, eSpeak NG 1.52.0 and HarfBuzz's `hb-shape` and `hb-view` commands. eSpeak produces British English IPA; HarfBuzz turns the vendored Gentium 7.000 Regular glyphs into the filled SVG paths the page uses.
 
 ```sh
 node refresh-data.mjs
+```
+
+To regenerate only the IPA fields and generated path catalogues, without contacting Foundry's repository:
+
+```sh
+node refresh-data.mjs --ipa-only
 ```
 
 ## Checking changes
@@ -45,7 +51,7 @@ Spell Sigils uses trademarks and/or copyrights owned by Paizo Inc., used under P
 
 - **Code.** The original code in this repository is released under the MIT License; see [LICENSE](LICENSE). The licence does not cover material owned by Paizo Inc.: spell names, traits and other game terms, Golarion names, and the runes based on Paizo's Cosmic Caravan artwork. That material is used here under the Community Use Policy, and anyone reusing it must follow that policy themselves.
 - **Spell data.** Extracted from the [Pathfinder Second Edition system for Foundry VTT](https://github.com/foundryvtt/pf2e), created and maintained by the PF2E for Foundry VTT volunteer development team.
-- **Fonts.** Cinzel and EB Garamond, plus JetBrains Mono in the atlas, under the SIL Open Font License, served from `fonts/` with their licences.
+- **Fonts.** Cinzel and EB Garamond, plus JetBrains Mono in the atlas and Gentium 7.000 Regular for generated IPA outlines, under the SIL Open Font License. Their licences are in `fonts/`.
 - **Video.** [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) and [webm-muxer](https://github.com/Vanilagy/webm-muxer) by Vanilagy, under the MIT License, in `js/vendor/`.
 
 Questions and problems: [open an issue](https://github.com/ShadowfootNZ/pf2e-spell-sigils/issues).

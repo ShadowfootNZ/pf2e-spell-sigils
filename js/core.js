@@ -1,5 +1,10 @@
 // Spell Sigils: seeded randomness, colors and SVG helpers shared by the other scripts.
 
+// IPA is shaped at build time into Gentium outlines, rather than depending on a font at export time.
+// ui.js loads these alongside the spell data before it draws the first sigil.
+let IPA_SHAPES = null;
+let IPA_TRAITS = {};
+
 /* ---------------- deterministic per-spell RNG ---------------- */
 function hashString(str){
   let h = 2166136261 >>> 0;
