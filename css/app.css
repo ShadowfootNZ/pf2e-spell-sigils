@@ -80,7 +80,7 @@ body{background:radial-gradient(ellipse at 50% 30%, var(--bg-1), var(--bg-0) 70%
 
 /* keyboard focus: a ring on every control, shown only when focus came from the keyboard. List items sit in
    a scrolling box that would clip a ring outside them, so theirs is drawn inside */
-.chip:focus-visible, .rank-chip:focus-visible, .tool:focus-visible, .topbar-btn:focus-visible, .drawer-close:focus-visible,
+.chip:focus-visible, .rank-chip:focus-visible, .tool:focus-visible, .topbar-btn:focus-visible, .drawer-close:focus-visible, .heighten-control select:focus-visible,
 .export-panel button:focus-visible, .export-panel select:focus-visible, .export-panel input:focus-visible{
   outline:2px solid var(--focus-ring); outline-offset:2px;
 }
@@ -118,6 +118,15 @@ body{background:radial-gradient(ellipse at 50% 30%, var(--bg-1), var(--bg-0) 70%
 }
 .readout .rank{
   font-style:italic; color:var(--ink-dim); font-size:.9rem; margin-top:2px;
+}
+.heighten-control{
+  display:inline-flex; align-items:center; gap:6px; margin-top:7px; color:var(--ink-dim);
+  font-family:'Cinzel',serif; font-size:.58rem; letter-spacing:.05em; text-transform:uppercase;
+}
+.heighten-control[hidden]{display:none;}
+.heighten-control select{
+  font:inherit; color:var(--ink); background:#1b1e30; border:1px solid var(--line); border-radius:5px;
+  max-width:155px; padding:4px 22px 4px 7px; text-transform:none; letter-spacing:0; cursor:pointer;
 }
 .badges{display:flex; justify-content:center; gap:6px; margin:10px 0 8px; flex-wrap:wrap;}
 .badge{
@@ -192,6 +201,9 @@ body{background:radial-gradient(ellipse at 50% 30%, var(--bg-1), var(--bg-0) 70%
 .export-progress[hidden]{display:none;}
 /* the animation's frames as they're made; the live sigil is hidden meanwhile */
 .export-progress canvas{width:100%; aspect-ratio:1; border-radius:6px; margin-bottom:2px;}
+/* a transparent video's frames, on a checkerboard dark enough to show the glow, or pale enough for ink */
+.export-progress canvas.transparent{background:repeating-conic-gradient(#1d2030 0 25%, #121420 0 50%) 0 0/16px 16px;}
+.stage.parchment .export-progress canvas.transparent{background:repeating-conic-gradient(#efe7d6 0 25%, #ddd3bd 0 50%) 0 0/16px 16px;}
 .stage.exporting .circle-wrap{visibility:hidden;}
 .export-progress progress{flex:1; height:8px; accent-color:#e8c878;}
 .export-actions button, .export-progress button{
@@ -226,6 +238,8 @@ body{background:radial-gradient(ellipse at 50% 30%, var(--bg-1), var(--bg-0) 70%
 /* the readout, toolbar and phone top bar in ink; the tradition badges keep their colours */
 .stage.parchment .readout .name{color:var(--parchment-ink); text-shadow:none;}
 .stage.parchment .readout .rank, .stage.parchment .readout .note{color:#6b5d4d;}
+.stage.parchment .heighten-control{color:#6b5d4d;}
+.stage.parchment .heighten-control select{color:var(--parchment-ink); background:#f2ece0; border-color:#cbbfa3;}
 .stage.parchment .trait-tag{color:#5a4d40; border-color:#cbbfa3; background:rgba(255,255,255,.25);}
 .stage.parchment .trait-tag.curated{color:var(--parchment-ink); border-color:#a99777; background:rgba(150,120,70,.08);}
 .stage.parchment .tool, .stage.parchment .topbar-btn{color:#5a4d40; background:#f2ece0; border-color:#cbbfa3; box-shadow:none;}

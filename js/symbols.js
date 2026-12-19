@@ -131,6 +131,53 @@ const RUNES = {
     {note:"A diamond", draw:g=>gpath(g,'M0,-4 L3,0 L0,4 L-3,0 Z')},
     {note:"A right-angled bracket with serifs", draw:g=>gpath(g,'M-3,-4 L-3,4 L3,4 M-3,-4 L-3.8,-3.6 M3,4 L3.8,4.4')},
     {note:"Three crossed lines, a six-pointed star", draw:g=>{gline(g,0,-4,0,4); gline(g,-3.5,-2,3.5,2); gline(g,-3.5,2,3.5,-2);}},
+    // Thassillonian sins
+    {note: "The sin of Wrath", draw: g => {
+      gpath(g, `M-1.5,-3.2   Q-3.0,-2.4 -3.5,0.3`);
+      gpath(g, `M-3,0 L-0.7,0 L-2.4,3.0 L-1.5,3.5`);
+      gpath(g, `M1.5,-3.2 Q3.0,-2.4 3.5,0.3`);
+      gpath(g, `M3,0 L0.7,0 L2.4,3.0 L1.5,3.5`);
+      }},
+    {note: "The sin of Sloth", draw: g => {
+      gpath(g,`M-3.5,1.8    Q-2.0,-0.5 -0.5,-0.5    Q1.0,-0.8 2.5,0.5  Q3.2,-0.5 4.3,-2.8`);
+      gpath(g,`M1.3,0  Q1.7,-1.0 2.4,-1.5`);
+      }},
+    {note: "The sin of Pride", draw: g => {
+      gpath(g,`M -2,-3.5    A 2 3 0 0 0 -1,1    L -0.8,3.5`);
+      gpath(g,`M 1.8,-0.8   A 3 3 0 0 1 -1,1`);
+      gpath(g,`M -0.5,-1.5  L 0,-1  L -0.5,-0.5`);
+      }},
+    {note: "The sin of Lust", draw: g => {
+      gpath(g,`M -0.5,-2.8  L 0,-3 A 3,3 0 0 1 2,-1  A 4,4 0 0 0 0,4`);
+      gpath(g,`M -1,1 L-1,2`);
+      }},
+      {note: "The sin of Greed", draw: g => {      
+          gpath(g, `M-3,-3    L-2,-3.5    A 3 4 0 0 1 2,3     A 2 2 0 0 0 3,5`);
+          gpath(g, `M -4,2    Q -2,4 2,3.5`);
+          gpath(g, `M -3,-5    L -0,-6    L 2.5,-5 `);
+          gpath(g, `M -4.8,-2    H -2    L -3.2,0  Z`);
+      }},
+      {
+        note: "The sin of Gluttony",
+        draw: g => {
+          // Small hat above the main arch
+          gpath(g, `
+            M-1.8,-3.5
+            Q-1.7,-4.5 -0.8,-4.3
+            Q0.4,-4.1 1.0,-3.6
+          `);
+      
+          // Main arch, left side and inward fang
+          gpath(g, `
+            M -2,4
+            Q -4.5,3.5 -5,3
+            Q -1,-6 5,5
+            Q 4.5,6 2,4
+          `);
+      
+
+        }
+      }
   ],
   divine: [
     // divine is radiant, celestial geometry (halos, sunbursts, nested arcs), deliberately abstract rather
@@ -146,38 +193,140 @@ const RUNES = {
   ],
   occult: [
     // occult starts with alchemical marks
-    {note:"A downward triangle, alchemy's sign for water", draw:g=>gpath(g,'M-3.5,-3 L3.5,-3 L0,4 Z')},
-    {note:"A circle split by a line, alchemy's sign for salt", draw:g=>{gcircle(g,0,0,3.2); gline(g,-3.2,0,3.2,0);}},
-    {note:"Horns over a circle over a cross, alchemy's sign for mercury", draw:g=>{gpath(g,'M-1.8,-4 A1.8,1.8 0 1 0 1.8,-4'); gcircle(g,0,-1,1.6); gline(g,0,0.6,0,3.2); gline(g,-1.4,1.9,1.4,1.9);}},
-    // simplified from the actual Golarion "Cosmic Caravan" constellation and planet glyphs, traced with
-    // cleaner, simpler strokes rather than the source art's full linework: the 13 constellations and the
-    // Diaspora (asteroid belt) first, then the Sun and the 11 planets
-    {note:"The Bridge, a constellation of the Cosmic Caravan", draw:g=>gpath(g,'M-3,2 Q-1,-3 2,-2 Q4,-1 2,3')},
-    {note:"The Daughter, a constellation of the Cosmic Caravan", draw:g=>{gpath(g,'M-2.5,-4 Q-2,-1 0,-1 Q2,-1 2.5,-4'); gline(g,0,-1,0,1); gpath(g,'M-1,1 L1,1 L0,3.5 Z');}},
-    {note:"The Follower, a constellation of the Cosmic Caravan", draw:g=>{gpath(g,'M2.5,-2.5 Q-3,-3 -3,0 Q-3,3 2,3'); gcircle(g,1.5,0,0.6,'currentColor');}},
-    {note:"The Lantern Bearer, a constellation of the Cosmic Caravan", draw:g=>{gline(g,-2,3,3,-3); gpath(g,'M3,-3 L4.5,-2.5 L3,-1 Z');}},
-    {note:"The Mother, a constellation of the Cosmic Caravan", draw:g=>gpath(g,'M1,-4 Q-3,-4 -3,-1.3 Q-3,1 0.5,1 Q3,1 3,3 Q3,4.3 -0.5,4')},
-    {note:"The Newlyweds, a constellation of the Cosmic Caravan", draw:g=>{gcircle(g,-1.3,0,2.1); gcircle(g,1.3,0,2.1);}},
-    {note:"The Pack, a constellation of the Cosmic Caravan", draw:g=>gpath(g,'M-3,4 L-3,-4 L3,4 L3,-4')},
-    {note:"The Patriarch, a constellation of the Cosmic Caravan", draw:g=>gpath(g,'M2,-4 Q-3,-4 -3,-1.3 Q-3,1 -0.3,1 L-0.3,4')},
-    {note:"The Rider, a constellation of the Cosmic Caravan", draw:g=>gpath(g,'M-3,3 Q-3,-3 -1,-1 Q0,0 1,-1 Q3,-3 3,3')},
-    {note:"The Stargazer, a constellation of the Cosmic Caravan", draw:g=>{gline(g,-1,-4,-1,4); gpath(g,'M-1,-4 Q2,-4 2,-2 Q2,0 -1,0');}},
-    {note:"The Stranger, a constellation of the Cosmic Caravan", draw:g=>{gpath(g,'M-2.3,-2 Q-1.2,-4 0,-2.3 Q1.2,-4 2.3,-2'); gpath(g,'M-1.3,0 Q0,-1 1.3,0 Q0,2.8 -1.3,0 Z');}},
-    {note:"The Thrush, a constellation of the Cosmic Caravan", draw:g=>gpath(g,'M-3,-2 L0,-4 L3,-2 M0,-4 L0,1 L2,3')},
-    {note:"The Wagon, a constellation of the Cosmic Caravan", draw:g=>{gcircle(g,0,-1.3,2); gline(g,-1.4,0.5,-2.3,4); gline(g,1.4,0.5,2.3,4); gline(g,0,0.7,0,4);}},
-    {note:"The Diaspora, the asteroid belt", draw:g=>{gpath(g,'M-3.2,-4 L-3.2,4 M-3.2,-4 Q-0.5,-4 -0.5,0 Q-0.5,4 -3.2,4'); gpath(g,'M0.2,-4 L0.2,4 M0.2,-4 Q2.9,-4 2.9,0 Q2.9,4 0.2,4');}},
-    {note:"The Sun", draw:g=>{gcircle(g,0,0,2.6); gcircle(g,0,0,0.6,'currentColor'); gpath(g,'M3.4,-1.8 Q4.4,0 3.4,1.8');}},
-    {note:"The planet Golarion", draw:g=>{gline(g,-2,-4,-2,2.5); gline(g,0,-4,0,3); gline(g,2,-4,2,2.5); gline(g,-2.6,-1,2.6,-1);}},
-    {note:"The planet Aballon", draw:g=>{gcircle(g,0,-2.3,1.5); gpath(g,'M-1.5,-0.3 Q-1.5,2 0,2 Q1.5,2 1.5,4');}},
-    {note:"The planet Akiton", draw:g=>{gcircle(g,0,0,1.7); gpath(g,'M-1.7,-1.5 Q0,-4.2 1.7,-1.5'); gpath(g,'M-1.7,1.5 Q0,4.2 1.7,1.5');}},
-    {note:"The planet Apostae", draw:g=>{gcircle(g,0,0,1.8); gline(g,-2.8,-2.8,2.8,2.8); gline(g,-3.6,-2,-2.8,-2.8); gline(g,-2,-3.6,-2.8,-2.8);}},
-    {note:"The planet Aucturn", draw:g=>{gline(g,-2.5,-1,2.5,-1); gline(g,-1,-3,-1,2.6); gline(g,1,-3,1,2.6); gcircle(g,-1,3.4,0.6); gcircle(g,1,3.4,0.6);}},
-    {note:"The planet Bretheda", draw:g=>{gcircle(g,0,-1.7,1.5); gcircle(g,0,1.9,2.1);}},
-    {note:"The planet Castrovel", draw:g=>{gcircle(g,-1.8,0,1.7); gcircle(g,0,0,1.7); gcircle(g,1.8,0,1.7);}},
-    {note:"The planet Eox", draw:g=>{gcircle(g,0,0.3,1.8); gline(g,-1.3,-0.9,1.3,1.5); gline(g,-1.3,1.5,1.3,-0.9); gline(g,0,-3.8,0,-1.6); gline(g,-1,-3.4,-0.4,-1.6); gline(g,1,-3.4,0.4,-1.6);}},
-    {note:"The planet Liavara", draw:g=>{gcircle(g,0,0,1.6); gpath(g,'M-1.6,-1.4 Q-0.8,-3 0,-1.4 Q0.8,-3 1.6,-1.4'); gline(g,-1,1.4,-1,2.8); gline(g,0,1.6,0,3); gline(g,1,1.4,1,2.8);}},
-    {note:"The planet Triaxus", draw:g=>{gline(g,-3,4,-3,-2.5); gline(g,3,4,3,-2.5); gpath(g,'M-3.6,-2.5 Q0,-4.6 3.6,-2.5');}},
-    {note:"The planet Verces", draw:g=>{gcircle(g,0,-0.4,1.9); gpath(g,'M1.7,1.1 Q2.6,2.6 1,3.2 Q0,3.6 1,4.2');}},
+    {note:"Alchemy: water", draw:g=>gpath(g,'M-3.5,-3 L3.5,-3 L0,4 Z')},
+    {note:"Alchemy: salt", draw:g=>{gcircle(g,0,0,3.2); gline(g,-3.2,0,3.2,0);}},
+    {note:"Alchemy: mercury", draw:g=>{gpath(g,'M-1.8,-4 A1.8,1.8 0 1 0 1.8,-4'); gcircle(g,0,-1,1.6); gline(g,0,0.6,0,3.2); gline(g,-1.4,1.9,1.4,1.9);}},
+    {note: "Cosmic Caravan: The Bridge",draw: g => {gpath(g, 'M-3.2,-2.8 Q0,-1.5 3.2,-2.8');gpath(g, 'M3,3.5 A3.2,3.5 1 1,0 -3,3.5');}},
+    {note: "Cosmic Caravan: The Daughter", draw: g => {gcircle(g, 0, -4.1, 0.95); gpath(g, 'M-3.0,2.8 L-3.0,0.5 C-3.0,-1.5 -1.7,-2.2 0,-2.2 C1.7,-2.2 3.0,-1.5 3.0,0.5 L3.0,2.8'); gpath(g, 'M0,-2.2 L0,2.8');}},
+    {
+      note: "Cosmic Caravan: The Follower",
+      draw: g => {
+        gpath(g, 'M3,3 A2.5,2.5 0 1,1 2.4,0');
+        gpath(g, 'M2.5,2.5 L4.5,4.5');
+        gpath(g, 'M1.5,3.2 L3,4.5');
+      }
+    },
+    {note: "Cosmic Caravan: The Lantern Bearer",
+      draw: g => {
+        gpath(g, 'M0,3.0 L0,-0.8 Q-0.2,-1.8 -2.5,-2.0 Q0,-2.2 3.2,-3.2');
+        gpath(g, 'M0,-1.5 C1.3,-2.0 2.4,-1.3 2.4,-0.4 C2.4,0.5 1.3,0.8 0,0.2');
+      }
+    },
+    {
+      note: "Cosmic Caravan: The Mother",
+      draw: g => {
+        // Three connected curves
+        gpath(g, `
+          M-4.8,-3.0
+          A1.4,1.4 0 1,1 -2.0,-.8
+          L-3.0,0.8
+          A3.0,2.5 0 1,0 2.0,-1.0
+          A1.5,1.0 0 1,1 5,-1.0
+        `);
+        // Small circle inside the middle curve
+        gcircle(g, 0, 1, 0.55);
+      }
+    },
+    {note:"Cosmic Caravan:The Newlyweds", draw:g=>{gcircle(g,-2.3,0,4); gcircle(g,1.3,2.5,2.0);}},
+    {note: "Cosmic Caravan: The Pack", draw: g => {
+        gpath(g, `
+          M-3.2,3.0
+          Q-1.8,1.5 -2.8,-3.0
+          L0.5,2.8
+          L2.0,1.3
+          L0.5,-1.3
+          L3.2,-2.8
+        `);
+      }
+    },
+    {note: "Cosmic Caravan: The Patriarch", draw: g => {
+        gpath(g, `M-3.5,3.5  L-1.5,0.5  A2.8,2.8 0 1,0 1.5,-1.5`);
+        gcircle(g, 0.7, -2.5, 1.0);
+      }},
+    {note:"Cosmic Caravan: The Rider", draw: g => { gpath(g, 'M-3.5,-4 A4.2,2.5 1 1,0 3.5,-4'); gpath(g, 'M-3.0,2.8 L-3.0,0.5 C-3.0,-1.5 -1.7,-2.2 0,-2.2 C1.7,-2.2 3.0,-1.5 3.0,0.5 L3.0,2.8'); gpath(g, 'M0,-2.2 L0,2.8');}},
+    {note: "Cosmic Caravan: The Stargazer", draw: g => {
+        gpath(g, 'M-4.2,-2.5 Q-1.5,1.2 0.5,0.5 Q2.2,0 3.5,-2.5');
+        gpath(g, 'M-3,4.0 Q-2,1 -3,-2 Q0,-4 1,0 ');
+      }},
+    {note: "Cosmic Caravan: The Stranger", draw: g => {
+        gcircle(g, 0, -2.8, 1);  // Small circle at the top
+        gpath(g, `M-3.2,1.0   C-3.5,2.0 -2.8,3.3 -1.5,3.3   C-0.3,3.3 -0.2,2.0 -1.2,1.0   C-2.2,0.0 -1.8,-1.2 0,-1.8`); // Left continuous curved stroke
+        gpath(g, `M3.2,1.0    C3.5,2.0 2.8,3.3 1.5,3.3      C0.3,3.3 0.2,2.0 1.2,1.0      C2.2,0.0 1.8,-1.2 0,-1.8`); // Right continuous curved stroke
+      }},
+    {note: "Cosmic Caravan: The Thrush", draw: g => {
+        gpath(g, ` M-3.5,2.0   C-1.8,3.2 0.5,2.0 1.8,0.0          C2.8,-1.5 3.2,-2.8 3.5,-3.5 `);
+        gpath(g, 'M-1.5,-1.5 L2.5,-2.3');
+        gpath(g, 'M0.5,1.0 L1.5,2.5');
+      }},
+      { note: "Cosmic Caravan: The Wagon", draw: g => {
+          gcircle(g, 0, 2.5, 0.85); // Small circle at the bottom
+          gpath(g,`M-3.2,3.0   C-3.2,0.8 -2.5,-0.3 -0.8,-0.3   L-0.8,-2.0   Q-0.8,-3.5 -0.5,-3.5`); // Left outer curve continuing into upright
+          gpath(g,`M3.2,3.0    C3.2,0.8 2.5,-0.3 0.8,-0.3      L0.8,-2.0    Q0.8,-3.5 0.5,-3.5`); // Right outer curve continuing into upright
+        }
+      },
+    {note: "Astrology: The Diaspora", draw: g => {
+        gpath(g, 'M-0.5,-2.8 A2.8,2.8 0 0,0 -0.5,2.8 L-0.5,-2.8');
+        gpath(g, 'M0.5,-2.8  A2.8,2.8 0 0,1  0.5,2.8 L0.5,-2.8');
+      }
+    },
+    {note:"Astrology: The Sun", draw:g=>{gcircle(g,0,0,2.8); gcircle(g,0,0,0.3); }},
+    {note: "Astrology: Golarion",
+      draw: g => {gcircle(g, 0, 0, 2.4); gpath(g, 'M-1.3,-3.7 L-1.3,3.7'); gpath(g, 'M0,-4 L0,4'); gpath(g, 'M1.3,-3.7 L1.3,3.7');}},
+    {note: "Astrology:  Aballon", draw: g => { 
+      gcircle(g, 0, -2.5, 1.7); gpath(g, 'M0,-0.8 L0,0.2'); 
+      gpath(g, 'M0,0.2 L-1.5,0.2 Q-2.5,0.2 -2.5,1.5 L-2.5,3.5 Q-2.5,4.3 -3.3,4.3 L-4,4.3'); 
+      gpath(g, 'M0,0.2 L1.5,0.2 Q2.5,0.2 2.5,1.5 L2.5,3.5 Q2.5,4.3 3.3,4.3 L4,4.3');}},
+    {note: "Astrology: Akiton", draw: g => { gcircle(g, 0, 0, 1.7); gpath(g, 'M1.24,-1.24 L2.65,-2.65 L1.45,-3.85'); gpath(g, 'M1.24,1.24 L2.65,2.65 L3.85,1.45'); gpath(g, 'M-1.24,1.24 L-2.65,2.65 L-3.85,1.45'); gpath(g, 'M-1.24,-1.24 L-2.65,-2.65 L-1.45,-3.85');}},
+    {note: "Astrology: Apostae", draw: g => {
+        // Central circle
+        gcircle(g, 0, 0, 1.7);
+        gpath(g, 'M0,-1.7 L0,-2.8');
+        gpath(g, 'M1.7,0 L2.8,0');
+        gpath(g, 'M0,1.7 L0,2.8');
+        gpath(g, 'M-1.7,0 L-2.8,0');
+        // Diagonal stroke crossing the circle
+        gpath(g, 'M-2.7,2.7 L2.7,-2.7');
+        gpath(g, 'M-2.3,-2.3 L2.3,2.3');
+      }
+    },
+    {note: "Astrology: Aucturn", draw: g => {
+        gcircle(g, -2.2, -2.7, 0.55); gcircle(g, -2.2, 2.7, 0.55); gcircle(g, 0, 3.8, 0.55); gcircle(g, 2.2, 2.7, 0.55);
+        gpath(g, 'M-2.2,-2.15 L-2.2,2.15'); gpath(g, 'M0,-3.8 L0,3.25'); gpath(g, 'M2.2,-2.8 L2.2,1.15'); gpath(g, 'M-3.2,0 L3.2,0');    
+        gpath(g, 'M0,-1.7 L1.4,-1.7 Q3.1,-.7 3.1,-3.1 L3.1,-3.8'); // Upper-right curved hook
+      }
+    },
+    {note:"Astrology: Bretheda", draw:g=>{gcircle(g,0,1.7,1.5); gcircle(g,0,-1.9,2.1);}},
+    {note: "Astrology: Castrovel", draw: g => {
+        gpath(g, 'M-1.5,0.2 A1.7,1.7 0 1,1 0.2,-1.5');
+        gcircle(g, 0, 0, 1.7);
+        gpath(g, 'M0,-1.7 L0,1.7');
+        gpath(g, 'M1.5,-0.2 A1.7,1.7 0 1,1 -0.2,1.5');
+      }
+    },
+    {note: "Astrology: Eox", draw: g => {
+        gcircle(g, -1, -1, 1.7);
+        gpath(g, 'M-3.2,-3.2 L3.2,3.2');
+        gpath(g, 'M-3.5,1.5 L1.5,-3.5');
+        gpath(g, 'M1,3.5 L3.5,1');
+      }
+    },
+    {note: "Astrology: Liavara", draw: g => {
+        gcircle(g, 0, -0.8, 2.5);
+        gpath(g, 'M-1.8,1.0 L-3.5,3.2');
+        gpath(g, 'M0,1.7 L0,3.2');
+        gpath(g, 'M1.8,1.0 L3.5,3.2');
+      }
+    },
+    {note: "Astrology: Triaxus",
+      draw: g => {
+        gpath(g, 'M-3.5,-2.5 L3.5,-2.5');
+        gpath(g, 'M-1.8,-2.5 L-1.8,3.0');
+        gpath(g, 'M1.5,-2.5 L1.5,3.0');
+      }
+    },
+    {note: "Astrology: Verces", draw: g => {
+        gcircle(g, 0, 0, 2.3); gpath(g, 'M0,-2.3 L0,2.3'); gpath(g, 'M-1.6,-1.6 L-3.0,-3.0'); gpath(g, 'M1.6,1.6 L3.0,3.0');}
+    },
   ],
   primal: [
     // primal leans Elder Futhark: branches, forks, zigzags, curling growth

@@ -4,7 +4,8 @@
 // hashes its markup and animation timeline, and compares the hashes with the baseline in
 // test/sigils.snapshot. It also lets a few sigils finish drawing by themselves and checks their copied
 // images in both display modes, the path that once lost whole bands without any sigil changing, and
-// makes a short animation in each format the browser can handle and plays it back. In both display modes
+// makes a short animation in each format the browser can handle and plays it back, a WebM also without
+// its background, checking that it plays back transparent. In both display modes
 // it checks the SVG file too. Every symbol must also carry a note for the atlas, and the atlas and help pages
 // must load without errors.
 //
@@ -331,6 +332,79 @@ try {
   if (copyFailures.length){ console.log("Copy check failed:"); copyFailures.forEach(f => console.log("  " + f)); failed = true; }
   else console.log(`Copy check: ${COPY_SPELLS.join(", ")}, dark and parchment, all complete.`);
 
+  // ---- heightening: rank state travels through the URL and export path, all nine rules clear the
+  // medallions and the ritual stations, and Replay reconstructs the same selected sigil
+  const hp = await browser.newPage();
+  watch(hp);
+  await hp.setViewport({ width: 1440, height: 900 });
+  await hp.evaluateOnNewDocument(() => { window.__ready = new Promise(r => document.addEventListener("sigil-ready", r, { once: true })); });
+  await hp.goto(base + "#angelic-messenger?rank=10", { waitUntil: "load" });
+  await hp.evaluate(() => window.__ready);
+  const heighteningProblems = await hp.evaluate(async () => {
+    const problems = [];
+    const paths = [...document.querySelectorAll('[data-part="heightening"]')];
+    if (currentSlug !== "angelic-messenger" || currentEffectiveRank !== 10) problems.push("selection was not restored");
+    if (paths.length !== 9) problems.push(`${paths.length} rules instead of 9`);
+    if (heightenSelect.value !== "10") problems.push(`control says ${heightenSelect.value}`);
+    if (!location.hash.endsWith("?rank=10")) problems.push(`URL is ${location.hash}`);
+    if (document.getElementById("sigilRoot").dataset.heighten !== "9") problems.push("SVG has no +9 metadata");
+    if (!document.getElementById("roRank").textContent.includes("heightened +9")) problems.push("readout omits +9");
+
+    const medallions = [...document.querySelectorAll('#sigilRoot circle')].map(circle => ({
+      x:Number(circle.getAttribute("cx")), y:Number(circle.getAttribute("cy")), r:Number(circle.getAttribute("r")),
+    })).filter(c => Number.isFinite(c.x) && Math.hypot(c.x-300, c.y-300) > 200 && c.r > 10);
+    paths.forEach((path, index) => {
+      const length = path.getTotalLength();
+      for (let at=0; at<=length; at+=3){
+        const point = path.getPointAtLength(Math.min(at, length));
+        if (medallions.some(m => Math.hypot(point.x-m.x, point.y-m.y) < m.r+4)){
+          problems.push(`rule ${index+1} crosses a medallion`);
+          break;
+        }
+      }
+    });
+    const stationRing = document.querySelector('[data-part="station-ring"]');
+    if (!stationRing) problems.push("ritual has no station ring");
+    else {
+      const stationPoint = stationRing.getPointAtLength(0);
+      const stationRadius = Math.hypot(stationPoint.x-300, stationPoint.y-300);
+      const outerRule = paths[paths.length-1], point = outerRule.getPointAtLength(0);
+      const ruleRadius = Math.hypot(point.x-300, point.y-300);
+      if (stationRadius-ruleRadius < 30) problems.push(`only ${(stationRadius-ruleRadius).toFixed(1)} units before stations`);
+    }
+
+    const restWidth = Number(paths[0].dataset.heightenRestWidth);
+    const first = paths[0], pulse = first.animate([
+      {opacity:0.1, strokeWidth:restWidth}, {opacity:0.95, strokeWidth:restWidth+1},
+    ], {duration:1000, fill:"forwards"});
+    pulse.currentTime = 700;
+    const exported = new DOMParser().parseFromString(captureSigilSvg().svgString, "image/svg+xml");
+    const exportedRule = exported.querySelector('[data-part="heightening"]');
+    if (!exportedRule || Number(exportedRule.style.opacity) !== Number(first.dataset.heightenRestOpacity))
+      problems.push("still export captured a transient ripple");
+    const frame = new DOMParser().parseFromString(sigilSvgClone({keepComets:true}).svgString, "image/svg+xml");
+    const frameRule = frame.querySelector('[data-part="heightening"]');
+    if (!frameRule || Number(frameRule.style.opacity) === Number(first.dataset.heightenRestOpacity) ||
+      Number.parseFloat(frameRule.style.strokeWidth) === restWidth)
+      problems.push("animation frame lost the transient heightening pulse");
+    pulse.cancel();
+
+    const hash = location.hash, rank = currentEffectiveRank, count = paths.length;
+    const replayed = new Promise(resolve => document.addEventListener("sigil-ready", resolve, {once:true}));
+    document.getElementById("replay").click();
+    await replayed;
+    if (location.hash !== hash || currentEffectiveRank !== rank || document.querySelectorAll('[data-part="heightening"]').length !== count)
+      problems.push("Replay changed the current heightened sigil");
+    if (document.getElementById("replay").disabled) problems.push("Replay stayed disabled");
+    return problems;
+  });
+  await hp.setViewport({width:390, height:844});
+  const mobileOverflow = await hp.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+  if (mobileOverflow) heighteningProblems.push("heightening control widens the phone layout");
+  await hp.close();
+  if (heighteningProblems.length){ console.log("Heightening check failed:", heighteningProblems.join("; ")); failed = true; }
+  else console.log("Heightening check: URL, control, ritual clearance, settled export and Replay passed.");
+
   // ---- the atlas and help pages: they load their own stylesheets and scripts and the fonts, and the
   // atlas draws a card for every symbol and the empty station
   const pageProblems = [];
@@ -350,7 +424,10 @@ try {
   if (pageProblems.length){ console.log("Pages check failed:", pageProblems.join("; ")); failed = true; }
   else console.log("Pages check: the atlas and help load, with their fonts.");
 
-  // ---- animations: each format made, then played back to its full length and size
+  // ---- animations: each format made, then played back to its full length and size; a format that can
+  // leave out its background is made again without it, then seeked to its last second, which must show
+  // through around the sigil and be solid on some of its lines. The seek also needs the delta frames
+  // marked as such (js/vendor/webm-muxer.js)
   const p = await browser.newPage();
   watch(p);
   await p.goto(base + "#" + ANIMATION_SPELL, { waitUntil: "load" });
@@ -366,17 +443,36 @@ try {
         results.push({ format, skipped: true });
         continue;
       }
-      const blob = await makeAnimation(format);
-      const video = Object.assign(document.createElement("video"), { src: URL.createObjectURL(blob), muted: true });
-      const problem = await new Promise(resolve => { video.onloadedmetadata = () => resolve(null); video.onerror = () => resolve("doesn't play"); });
-      results.push({ format, mb: (blob.size / 1e6).toFixed(1), seconds: video.duration, width: video.videoWidth, height: video.videoHeight, problem,
-        settled: !sigilClock.stepped && !document.querySelector(".stage").classList.contains("exporting") });
+      for (const ground of f.alpha ? [true, false] : [true]){
+        const blob = await makeAnimation(format, { ground });
+        const video = Object.assign(document.createElement("video"), { src: URL.createObjectURL(blob), muted: true });
+        const problem = await new Promise(resolve => { video.onloadedmetadata = () => resolve(null); video.onerror = () => resolve("doesn't play"); });
+        const clip = { format: format + (ground ? "" : " transparent"), mb: (blob.size / 1e6).toFixed(1), seconds: video.duration,
+          width: video.videoWidth, height: video.videoHeight, problem,
+          settled: !sigilClock.stepped && !document.querySelector(".stage").classList.contains("exporting") };
+        if (!ground && !problem){
+          const shown = new Promise(resolve => video.requestVideoFrameCallback(resolve));
+          video.currentTime = video.duration - 1;
+          await Promise.race([shown, new Promise(resolve => setTimeout(resolve, 5000))]);
+          const canvas = Object.assign(document.createElement("canvas"), { width: video.videoWidth, height: video.videoHeight });
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          ctx.drawImage(video, 0, 0);
+          const alpha = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let clear = 0, solid = 0;
+          for (let i = 3; i < alpha.length; i += 4){ if (alpha[i] === 0) clear++; else if (alpha[i] === 255) solid++; }
+          clip.clear = clear / (alpha.length / 4);
+          clip.solid = solid;
+        }
+        results.push(clip);
+        URL.revokeObjectURL(video.src);
+      }
     }
     return results;
   });
   await p.close();
   const made = clips.filter(c => !c.skipped), skipped = clips.filter(c => c.skipped).map(c => c.format);
-  const clipFailures = made.filter(c => c.problem || !(c.seconds > 3) || c.width !== 720 || c.height !== 720 || !c.settled);
+  const clipFailures = made.filter(c => c.problem || !(c.seconds > 3) || c.width !== 720 || c.height !== 720 || !c.settled ||
+    ("clear" in c && !(c.clear > 0.5 && c.solid > 0)));
   if (clipFailures.length || !made.length){ console.log("Animation check failed:", JSON.stringify(clipFailures.length ? clipFailures : clips)); failed = true; }
   else console.log(`Animation check: ${made.map(c => `${c.format} ${c.seconds.toFixed(1)}s ${c.mb} MB`).join(", ")}, played back` +
     (skipped.length ? `; ${skipped.join(", ")} skipped, as this browser can't encode or play it.` : "."));

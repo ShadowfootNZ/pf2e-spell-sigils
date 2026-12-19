@@ -171,12 +171,14 @@ document.getElementById('bgToggle').addEventListener('click', function(){
 /* ---------------- max glow ---------------- */
 // Export snapshots the live max-glow state without changing it.
 const maxGlowToggle = document.getElementById('maxGlowToggle');
-maxGlowToggle.addEventListener('click', () => {
-  const on = maxGlowToggle.getAttribute('aria-pressed') !== 'true';
+function applyMaxGlow(on, report){
   maxGlowToggle.setAttribute('aria-pressed', on);
-  if (on) trackDaily('max-glow'); // parchment's own click only ever turns it off
+  if (on && report) trackDaily('max-glow'); // parchment's own click only ever turns it off
   setGlow(on ? GLOW_PEAK : GLOW_FLOOR);
   if (glowTooSlow || !on) setIdleStill('max glow', on);
+}
+maxGlowToggle.addEventListener('click', () => {
+  applyMaxGlow(maxGlowToggle.getAttribute('aria-pressed') !== 'true', true);
 });
 document.getElementById('sigilVersion').textContent = `Sigils v${SIGIL_VERSION}`;
 
@@ -203,43 +205,96 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') setDrawer(fa
 // spell's data are unchanged. It's replaced rather than pushed, so Back leaves the page instead of
 // stepping through every spell looked at. Slugs can hold apostrophes, commas and parentheses; encoding
 // those as well keeps a pasted link whole in Markdown and chat apps.
-function slugToHash(slug){
-  return '#' + encodeURIComponent(slug).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+function slugToHash(slug, effectiveRank, baseRank){
+  const encoded = encodeURIComponent(slug).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return '#' + encoded + (effectiveRank > baseRank ? `?rank=${effectiveRank}` : '');
 }
-function slugFromHash(){
-  const raw = location.hash.slice(1);
-  try { return decodeURIComponent(raw); } catch (e){ return raw; } // a malformed %-escape, typed by hand
+function selectionFromHash(){
+  const [rawSlug, query=''] = location.hash.slice(1).split('?', 2);
+  let slug;
+  try { slug = decodeURIComponent(rawSlug); } catch (e){ slug = rawSlug; } // a malformed %-escape, typed by hand
+  const rawRank = new URLSearchParams(query).get('rank');
+  const effectiveRank = rawRank !== null && /^\d+$/.test(rawRank) ? Number(rawRank) : null;
+  return {slug, effectiveRank};
 }
+function slugFromHash(){ return selectionFromHash().slug; }
 function setNote(text){
   const note = document.getElementById('roNote');
   note.textContent = text;
   note.hidden = !text;
 }
 
-let currentSlug = null;
+let currentSlug = null, currentEffectiveRank = null;
+const heightenControl = document.getElementById('heightenControl');
+const heightenSelect = document.getElementById('heighten');
+const replayButton = document.getElementById('replay');
+function currentSpell(){ return SPELLS.find(s => s.slug === currentSlug); }
+function configureHeightening(spell, effectiveRank){
+  heightenSelect.replaceChildren();
+  for (let rank=spell.rank; rank<=10; rank++){
+    const option = document.createElement('option');
+    option.value = rank;
+    option.textContent = rank === spell.rank
+      ? (spell.rank === 0 ? 'Base cantrip' : `Base (rank ${rank})`)
+      : spell.rank === 0 ? `Rank ${rank}` : `+${rank-spell.rank} (rank ${rank})`;
+    heightenSelect.appendChild(option);
+  }
+  heightenSelect.value = effectiveRank;
+  heightenControl.hidden = spell.rank === 10;
+}
+function drawCurrent({forceMotion=false}={}){
+  const spell = currentSpell();
+  if (!spell) return;
+  buildSigil(spell, {effectiveRank:currentEffectiveRank, forceMotion});
+  const heightened = currentEffectiveRank > spell.rank;
+  const rankLabel = currentEffectiveRank === 0 ? 'cantrip' : `rank ${currentEffectiveRank}`;
+  document.getElementById('sigil').setAttribute('aria-label',
+    `Sigil of ${spell.name}, ${rankLabel}${heightened ? `, heightened +${currentEffectiveRank-spell.rank}` : ''}`);
+}
 // draws a spell and makes it the current one, with the list selection, the sigil's label, the URL and
 // the tab title following
-function showSpell(s){
+function showSpell(s, effectiveRank=s.rank){
   currentSlug = s.slug;
+  currentEffectiveRank = Math.max(s.rank, Math.min(10, Math.round(effectiveRank)));
   listEl.querySelectorAll('li').forEach(li => {
     const on = li.dataset.slug === s.slug;
     li.classList.toggle('active', on);
     li.setAttribute('aria-selected', on ? 'true' : 'false');
   });
   setListEntry();
-  buildSigil(s);
-  document.getElementById('sigil').setAttribute('aria-label', `Sigil of ${s.name}`);
-  history.replaceState(null, '', slugToHash(s.slug));
+  configureHeightening(s, currentEffectiveRank);
+  drawCurrent();
+  history.replaceState(null, '', slugToHash(s.slug, currentEffectiveRank, s.rank));
   document.title = `${s.name} · Spell Sigils`;
   setNote('');
 }
+heightenSelect.addEventListener('change', () => {
+  const spell = currentSpell();
+  if (!spell) return;
+  currentEffectiveRank = Number(heightenSelect.value);
+  drawCurrent();
+  history.replaceState(null, '', slugToHash(spell.slug, currentEffectiveRank, spell.rank));
+  if (currentEffectiveRank > spell.rank) trackDaily('heighten');
+});
+replayButton.addEventListener('click', () => {
+  const wasMaxGlow = maxGlowToggle.getAttribute('aria-pressed') === 'true';
+  drawCurrent({forceMotion:true});
+  const generation = blurGen;
+  if (wasMaxGlow) document.addEventListener('sigil-ready', () => {
+    if (generation === blurGen && !document.querySelector('.stage').classList.contains('parchment')) applyMaxGlow(true, false);
+  }, {once:true});
+  trackDaily('replay');
+});
+document.addEventListener('sigil-drawing', () => { replayButton.disabled = true; });
+document.addEventListener('sigil-ready', () => { replayButton.disabled = false; });
 // on load and whenever the hash is changed by hand: the spell the hash names, or a random one when it
 // names none, or names one that is no longer in the data, as happens when upstream drops a spell
 function showFromHash(){
-  const slug = slugFromHash();
+  const {slug, effectiveRank} = selectionFromHash();
   const named = slug && SPELLS.find(s => s.slug === slug);
   if (named){
-    if (named.slug !== currentSlug) showSpell(named);
+    const rank = effectiveRank === null ? named.rank : Math.max(named.rank, Math.min(10, effectiveRank));
+    if (named.slug !== currentSlug || rank !== currentEffectiveRank) showSpell(named, rank);
   } else {
     showSpell(SPELLS[Math.floor(Math.random()*SPELLS.length)]);
     if (slug) setNote(`The linked spell "${slug}" isn't in the current spell data, so a random spell is shown instead.`);

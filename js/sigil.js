@@ -57,6 +57,7 @@ let idleTimer = null;
 // its flash are over, so the page can hold back copy and save until there's a finished sigil to take
 let readyTimer = null;
 let blurGen = 0;
+let heighteningIdle = null;
 // The source colours used by the current sigil, before parchment CSS reduces them to inks. Saved SVGs
 // use this map to retain the richer palette as metadata without changing the live drawing's markup.
 let sigilSourceColours = new Map();
@@ -104,6 +105,7 @@ function setIdleStill(reason, still){
   idleStill = stillReasons.size > 0;
   document.getElementById('sigil').classList.toggle('still', idleStill);
   document.getAnimations().forEach(a => { if (a.effect && a.effect.getTiming().iterations === Infinity) idleStill ? restPulse(a) : a.play(); });
+  if (heighteningIdle) idleStill ? heighteningIdle.pause() : heighteningIdle.resume();
   if (!idleStill){ stillLoops.forEach(f => sigilClock.frame(f)); stillLoops.clear(); }
 }
 // a pulse's first keyframe is its resting opacity, at the end of its start delay
@@ -121,6 +123,8 @@ reducedMotionQuery.addEventListener('change', e => {
   motionReduced = e.matches;
   setIdleStill('reduced motion', motionReduced);
 });
+document.addEventListener('visibilitychange', () => setIdleStill('hidden', document.hidden));
+setIdleStill('hidden', document.hidden);
 
 // Bumps blurGen (abandoning any previous spell's still-running flash) and pins the glow at its floor —
 // called immediately when a new sigil starts building, so the old spell's glow doesn't linger or bleed
@@ -330,6 +334,45 @@ function energyLoop(pathEl, color, speed){
   rideComet(pathEl, 0, color, elapsed => (elapsed % speed) / speed, {peak:0.4, coreR:1.5, flareR:2, idle:true});
 }
 
+// Heightening has a finite outward ripple rather than an infinite animation, so it has its own idle
+// controller. Pausing cancels a ripple and restores every rule to its settled attributes; resuming waits
+// for a fresh interval instead of carrying on halfway through one.
+function heighteningIdleController(paths, generation, seed){
+  let active = true, started = false, timer = null, animations = [];
+  const local = mulberry32(hashString(`${seed}:heightening-idle`));
+  const settle = () => {
+    animations.forEach(a => a.cancel());
+    animations = [];
+  };
+  const schedule = () => {
+    if (!active || !started || idleStill || timer || animations.length) return;
+    timer = sigilClock.later(run, 10000 + local()*3000);
+  };
+  const run = () => {
+    timer = null;
+    if (!active || generation !== blurGen || idleStill || !paths.every(p => p.isConnected)) return;
+    animations = paths.map((path, i) => {
+      const restOpacity = Number(path.dataset.heightenRestOpacity);
+      const restWidth = Number(path.dataset.heightenRestWidth);
+      return path.animate([
+        {opacity:restOpacity, strokeWidth:restWidth},
+        {opacity:0.95, strokeWidth:restWidth + 0.55, offset:0.45},
+        {opacity:restOpacity, strokeWidth:restWidth},
+      ], {duration:650, delay:i*105, easing:'ease-in-out'});
+    });
+    Promise.allSettled(animations.map(a => a.finished)).then(() => {
+      animations = [];
+      schedule();
+    });
+  };
+  return {
+    start(){ started = true; schedule(); },
+    pause(){ sigilClock.cancel(timer); timer = null; settle(); },
+    resume(){ schedule(); },
+    cancel(){ active = false; started = false; sigilClock.cancel(timer); timer = null; settle(); },
+  };
+}
+
 // a ritual's caster stations ring sits outside the ring medallions, so a ritual is drawn at this scale
 const RITUAL_SCALE = 0.78;
 // Gentium outlines in data/ipa-shapes.json are emitted by hb-view at one eighth of their font-unit
@@ -352,6 +395,11 @@ const IPA_TRACKING = 0;
 // curve and bright outline at ordinary display size; the larger clearance also keeps runes out of a label.
 const IPA_TOKEN_GAP = 6.5;
 const IPA_EDGE_GAP = 10;
+// The traditional-cantrip name band has a larger uninterrupted arc than a rank band. Its rune words
+// use the regular band pitch, rather than stretching a small fixed count across that whole arc.
+const CANTRIP_RUNE_PITCH = 9.5;
+const CANTRIP_RUNE_WORD_LENGTH = 4;
+const CANTRIP_RUNE_WORD_GAP = 1.9;
 // the traditions a ritual is colored and written by: its own when it has any, otherwise those of the
 // magical skills its checks offer (SKILL_TRADITION), primary check first, in order of first appearance
 function ritualTraditions(spell){
@@ -360,15 +408,18 @@ function ritualTraditions(spell){
   return [...new Set(skills.map(s => SKILL_TRADITION[s]).filter(Boolean))];
 }
 
-function buildSigil(spell){
+function buildSigil(spell, {effectiveRank=spell.rank, forceMotion=false}={}){
   sigilClock.cancel(idleTimer);
   sigilClock.cancel(readyTimer);
+  if (heighteningIdle) heighteningIdle.cancel();
+  heighteningIdle = null;
   document.dispatchEvent(new Event('sigil-drawing'));
   // A new spell starts with max glow off.
   document.getElementById('maxGlowToggle').setAttribute('aria-pressed', 'false');
   setIdleStill('max glow', false);
   const sigilRoot = document.getElementById('sigilRoot');
   sigilRoot.innerHTML = '';
+  ['data-base-rank', 'data-rank', 'data-heighten'].forEach(name => sigilRoot.removeAttribute(name));
   sigilSourceColours = new Map();
   clearSvgFilters(); // the previous spell's comets and halos went with it
   // a ritual's caster stations sit on a ring outside everything else, so its whole drawing is scaled down
@@ -422,10 +473,18 @@ function buildSigil(spell){
 
   // Focus bands keep their writing but omit ruled lines and double the letter spacing.
   const isFocusSpell = spell.category === 'focus';
-  const rank = spell.rank;
+  const baseRank = spell.rank;
+  const rank = Math.max(baseRank, Math.min(10, Math.round(effectiveRank)));
+  const heighten = rank - baseRank;
+  const isCantrip = baseRank === 0;
+  if (heighten){
+    sigilRoot.setAttribute('data-base-rank', baseRank);
+    sigilRoot.setAttribute('data-rank', rank);
+    sigilRoot.setAttribute('data-heighten', heighten);
+  }
   // An ordinary cantrip keeps its plain outer boundary. Its name occupies a restrained middle band,
   // rather than promoting the outer boundary to a full rank-one writing band.
-  const hasCantripNameOrbit = rank === 0 && !isFocusSpell && spell.traditions.length > 0;
+  const hasCantripNameOrbit = isCantrip && !isFocusSpell && spell.traditions.length > 0;
   const rankForScale = Math.min(rank, 10);
   const jitter1 = () => Math.floor(rng()*3)-1; // -1, 0, or 1 — a small per-spell nudge within a rank's range,
                                                 // so spells sharing a rank aren't the literal same skeleton
@@ -471,7 +530,7 @@ function buildSigil(spell){
   }
 
   // Cantrips use a plain boundary, except focus cantrips, which need a writing band for their medallions.
-  const bandCount = rank===0 ? (isFocusSpell ? 1 : 0) : (rankForScale<=3 ? 1 : rankForScale<=6 ? 2 : 3);
+  const bandCount = isCantrip ? (isFocusSpell ? 1 : 0) : (rankForScale<=3 ? 1 : rankForScale<=6 ? 2 : 3);
   const outerR = 258 * (0.985 + rng()*0.03);
   const bandRadii = [outerR, outerR*4/6, outerR*2/6]; // evenly spaced at 6/6, 4/6, 2/6 of outerR
 
@@ -520,6 +579,51 @@ function buildSigil(spell){
       ? anchorAngle + sigilAngleStep/2 + j*(360/fillerCount)
       : anchorAngle + j*(360/fillerCount);
     ringPlan.push(ringSlot(angleDeg, false, null));
+  }
+  // Every added rank is a complete rule outside the ordinary boundary. Three close rules form a group;
+  // a wider step after +3 and +6 makes all nine countable at small sizes. Each path omits the exact arcs
+  // which would cross an outer medallion, with a little extra clearance for its stroke and glow.
+  const heighteningPaths = [];
+  if (heighten){
+    const group = el('g', {'data-part':'heightening-rings'});
+    root.appendChild(group); // all later geometry, especially medallions, paints over this layer
+    const allowedArcs = R => {
+      const blocked = [];
+      ringPlan.forEach(slot => {
+        const clearance = slot.r + 6;
+        const cosine = (outerR*outerR + R*R - clearance*clearance) / (2*outerR*R);
+        if (cosine >= 1) return;
+        const half = cosine <= -1 ? 180 : Math.acos(cosine) * 180/Math.PI;
+        let from = ((slot.angleDeg - half) % 360 + 360) % 360;
+        let to = ((slot.angleDeg + half) % 360 + 360) % 360;
+        if (from <= to) blocked.push([from, to]);
+        else { blocked.push([0, to]); blocked.push([from, 360]); }
+      });
+      blocked.sort((a, b) => a[0] - b[0]);
+      const merged = [];
+      blocked.forEach(range => {
+        const last = merged[merged.length - 1];
+        if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+        else merged.push(range.slice());
+      });
+      if (!merged.length) return [[0, 180], [180, 360]];
+      const allowed = [];
+      let at = 0;
+      merged.forEach(([from, to]) => { if (from - at > 0.5) allowed.push([at, from]); at = Math.max(at, to); });
+      if (360 - at > 0.5) allowed.push([at, 360]);
+      return allowed;
+    };
+    for (let step=1; step<=heighten; step++){
+      const radius = outerR + step*6 + Math.floor((step-1)/3)*3;
+      const d = allowedArcs(radius).map(([from, to]) => arcPath(cx, cy, radius, from, to)).join(' ');
+      const restWidth = step % 3 === 0 ? 1.35 : 1.05;
+      const restOpacity = step % 3 === 0 ? 0.72 : 0.6;
+      const path = el('path', {d, fill:'none', stroke:colorAt(0), 'stroke-width':restWidth,
+        opacity:restOpacity, 'stroke-linecap':'round', 'data-part':'heightening', 'data-heighten-step':step,
+        'data-heighten-rest-width':restWidth, 'data-heighten-rest-opacity':restOpacity});
+      group.appendChild(path);
+      heighteningPaths.push(path);
+    }
   }
   function angDiff(a,b){ const d = Math.abs(a-b)%360; return d>180 ? 360-d : d; }
   // a border-band rune slot whose angle falls under a ring medallion should just not be drawn, leaving a
@@ -660,18 +764,22 @@ function buildSigil(spell){
   // A small ring should read as a sequence of short runic words, like the main bands, rather than an
   // evenly spaced decorative border. The angle pattern uses its own seed; callers keep control of rune
   // choice so adding a new named band need not disturb the spell's established random stream.
-  function clusteredRuneAngles(markCount, startAngle, spanAngle, key){
+  function clusteredRuneAngles(markCount, startAngle, spanAngle, key, clusterStyle={}){
     const local = mulberry32(hashString(`${spell.slug}:${key}:rune-words`));
+    const minLength = clusterStyle.minLength ?? 2;
+    const maxLength = clusterStyle.maxLength ?? 4;
+    const minGap = clusterStyle.minGap ?? 0.9;
+    const maxGap = clusterStyle.maxGap ?? 1.45;
     const words = [];
     let remaining = markCount;
     while (remaining){
       let length;
-      if (remaining <= 4) length = remaining;
+      if (remaining <= maxLength) length = remaining;
       else {
-        length = 2 + Math.floor(local()*3); // 2–4 marks per word
+        length = minLength + Math.floor(local()*(maxLength-minLength+1));
         if (remaining - length === 1) length--;
       }
-      words.push({length, gap:0.9 + local()*0.55});
+      words.push({length, gap:minGap + local()*(maxGap-minGap)});
       remaining -= length;
     }
     const units = markCount + words.reduce((total, word) => total + word.gap, 0);
@@ -688,9 +796,9 @@ function buildSigil(spell){
     return angles;
   }
   function appendClusteredRunes(parent, {key, x, y, outerR, innerR, color, markCount, labelHalfAngle=0,
-    runePicker=pickRune, delay, spread=300, markScale}){
+    runePicker=pickRune, delay, spread=300, markScale, clusterStyle}){
     const bandR = (outerR + innerR)/2;
-    const angles = clusteredRuneAngles(markCount, -90 + labelHalfAngle, 360 - labelHalfAngle*2, key);
+    const angles = clusteredRuneAngles(markCount, -90 + labelHalfAngle, 360 - labelHalfAngle*2, key, clusterStyle);
     const scale = markScale == null ? (outerR-innerR)*0.42/4 : markScale;
     let end = delay;
     angles.forEach((a, i) => {
@@ -745,10 +853,13 @@ function buildSigil(spell){
       // This independent picker preserves the cantrip's pre-existing random stream for its medallions.
       const local = mulberry32(hashString(`${spell.slug}:cantrip-name-orbit:runes`));
       const runePicker = () => runeVocab[Math.floor(local()*runeVocab.length)];
-      const markCount = Math.min(48, Math.max(18, Math.round(2*Math.PI*orbitWritingR/11)));
+      const freeArcLength = 2*Math.PI*orbitWritingR * (1 - labelHalfAngle/180);
+      const markCount = Math.max(18, Math.round(freeArcLength /
+        (CANTRIP_RUNE_PITCH * (1 + CANTRIP_RUNE_WORD_GAP/CANTRIP_RUNE_WORD_LENGTH))));
       sectionEnd = Math.max(sectionEnd, appendClusteredRunes(root, {
         key:'cantrip-name-orbit', x:cx, y:cy, outerR:orbitOuterR, innerR:orbitInnerR,
         color:runeColor, markCount, labelHalfAngle, runePicker, delay:sectionStart, spread:650, markScale:0.95,
+        clusterStyle:{minLength:3, maxLength:5, minGap:1.6, maxGap:2.2},
       }));
       if (inscription){
         inscription.forEach((token, i) => {
@@ -809,19 +920,22 @@ function buildSigil(spell){
         pulseables.push({el:bandInner, base:0.85});
       }
 
-      // Cluster marks into short words at a pitch based on their footprint; focus writing doubles it.
+      // Cluster the main-band marks into compact rune words. Ordinary bands use the same 3–5 mark
+      // grouping and clear word breaks as the cantrip name band; focus writing keeps its deliberately
+      // doubled pitch, including its existing physical word-break width.
       const letterCellWidth = isFocusSpell ? 19 : 9.5;
       const letterStep = (letterCellWidth / (2*Math.PI*R)) * 360;
-      const wordGapMult = 0.85 + rng()*0.3; // the gap between words is ~one extra letter-width, like a monospace font's space character
+      const wordGapMin = isFocusSpell ? 0.85 : 1.6;
+      const wordGapMax = isFocusSpell ? 1.15 : 2.2;
       const angles = [];
       let a = baseRot + b*(letterStep/2); // half-step offset per band so marks don't line up radially
       while (a < baseRot + 360){
-        const wordLen = 2 + Math.floor(rng()*4); // 2-5 marks per word
+        const wordLen = 3 + Math.floor(rng()*3); // 3–5 marks per word
         for (let k=0; k<wordLen && a < baseRot + 360; k++){
           angles.push(a);
           a += letterStep;
         }
-        a += letterStep*wordGapMult;
+        a += letterStep*(wordGapMin + rng()*(wordGapMax-wordGapMin));
       }
       const markCount = angles.length;
       const runeColor = sourceVariant(bandColor, 1.35, 'bright-135'); // same brightened shade for every rune mark in this band
@@ -1153,6 +1267,18 @@ function buildSigil(spell){
     t = sectionEnd;
   }
 
+  // Heightening is the last construction step. The rules are already complete paths; each one appears
+  // and gives a short power pulse before settling, moving outwards through the groups of three.
+  if (heighteningPaths.length){
+    const sectionStart = t;
+    let sectionEnd = t;
+    heighteningPaths.forEach((path, i) => {
+      sectionEnd = Math.max(sectionEnd, push(path, 430, 'heighten', sectionStart + i*105));
+    });
+    t = sectionEnd;
+    heighteningIdle = heighteningIdleController(heighteningPaths, glowGen, `${spell.slug}:${baseRank}:${rank}`);
+  }
+
   // Each coloured part is marked with the ink parchment writes it in (inkRules in js/ui.js): a
   // tradition's colour with the tradition's name, any other colour slot (a class's focus spells,
   // traditionless spells, rituals with no tradition) with its slot, whose ink, made from the slot's hue,
@@ -1186,7 +1312,7 @@ function buildSigil(spell){
   const totalEnd = t + 700;
   // with reduced motion, every element's animation is finished as soon as it's made, so each sits as
   // its drawing leaves it, and the whole sigil fades in instead (see motionReduced)
-  const instant = motionReduced;
+  const instant = motionReduced && !forceMotion;
   const drawnAt = instant ? REDUCED_FADE : totalEnd;
 
   // run animations
@@ -1214,6 +1340,14 @@ function buildSigil(spell){
         [{opacity:0}, {opacity:1, offset:0.7}, {opacity:1}],
         {duration:dur, delay, easing:'cubic-bezier(.2,1.4,.4,1)', fill:'forwards'}
       );
+    } else if (kind === 'heighten'){
+      const restOpacity = Number(e.dataset.heightenRestOpacity);
+      const restWidth = Number(e.dataset.heightenRestWidth);
+      a = e.animate([
+        {opacity:0, strokeWidth:Math.max(0.5, restWidth - 0.35)},
+        {opacity:1, strokeWidth:restWidth + 0.9, offset:0.48},
+        {opacity:restOpacity, strokeWidth:restWidth},
+      ], {duration:dur, delay, easing:'ease-out', fill:'both'});
     }
     if (instant && a) a.finish();
   });
@@ -1240,6 +1374,7 @@ function buildSigil(spell){
       energyLoop(outer, colorAt(0), 5200 + rng()*2200);
       energyLoop(innerBorder, colorAt(1), 6600 + rng()*2400);
       energyLoop(poly, colorAt(2), 4200 + rng()*1800);
+      if (heighteningIdle) heighteningIdle.start();
     }, drawnAt);
     // the per-line halos take 900ms to light and 900ms to fade, which outlasts startGlow's 1600ms flash; the
     // fade starts a moment after the light finishes, so 200ms more keeps an image from catching its tail.
@@ -1255,8 +1390,10 @@ function buildSigil(spell){
   document.getElementById('roName').style.setProperty('--nameglow', colorAt(0));
   // a long name is set smaller when the readout sits in the stage's corners (see css/app.css)
   document.getElementById('roName').classList.toggle('long', spell.name.length > 24);
-  document.getElementById('roRank').textContent =
-    (rank===0?'Cantrip':ORDINAL[Math.min(rank,10)]+'-rank');
+  document.getElementById('roRank').textContent = !heighten
+    ? (isCantrip ? 'Cantrip' : ORDINAL[rank]+'-rank')
+    : isCantrip ? `${ORDINAL[rank]}-rank cantrip`
+    : `${ORDINAL[rank]}-rank · heightened +${heighten} from ${ORDINAL[baseRank]}`;
   const badges = document.getElementById('roBadges');
   badges.innerHTML='';
   traditions.forEach(tr=>{

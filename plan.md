@@ -1,12 +1,22 @@
 # Spell Sigils plan
 
-Open and proposed work as of 2026-10-26. Item numbers stay fixed, so "item N" in a code comment always means one thing. Numbers that aren't listed here belong to completed work, and `design.md` explains the systems referred to below.
+Open and proposed work as of 2026-10-29. Item numbers stay fixed, so "item N" in a code comment always means one thing. Numbers that aren't listed here belong to completed work, and `design.md` explains the systems referred to below.
 
 Remove completed items as the details will be in git history.
 
 ## Repository and deployment
 
-79. **Video muxers.** The vendored mp4-muxer and webm-muxer are deprecated upstream in favour of Mediabunny. They only package video the page made, in stable formats, so they stay. Both formats pass creation and playback tests, and the dependency audit reports no vulnerabilities. Move to Mediabunny only if a browser change breaks them; it's a larger library built as ES modules, which the page's classic scripts would have to load differently.
+79. **Video muxers.** The vendored mp4-muxer and webm-muxer are deprecated upstream in favour of Mediabunny. They only package video the page made, in stable formats, so they stay. The vendored webm-muxer carries one marked change, for transparent video; a move to Mediabunny would need its alpha support checked first. Both formats pass creation and playback tests, and the dependency audit reports no vulnerabilities. Move to Mediabunny only if a browser change breaks them; it's a larger library built as ES modules, which the page's classic scripts would have to load differently.
+
+## Heightening
+
+83. **Heightened sigils and replay.** Add a Heighten control for the selected spell. Its effective rank runs from the spell's base rank to 10, so a rank 1 spell can be heightened by as much as +9; a cantrip keeps its source identity and offers its base form followed by effective ranks 1 to 10. Keep the sidebar rank filter tied to source rank. Put the effective rank in the permalink, readout, accessible image label, export cache keys, filenames and SVG metadata. Selecting another spell resets to its base rank. A heightened spell keeps the random seed of its base spell while effective rank drives the existing complexity rules.
+
+    Show each added rank as a thin, complete rule outside the ordinary outer boundary. The rules increase in radius, with a slightly larger gap after the third and sixth, and stop inside a ritual's caster stations. They are universal, including cantrips, focus spells and rituals. Build each rule as arcs which leave a geometrically calculated margin around every outer medallion; the interruption narrows as a rule moves away and disappears once it clears the medallion. The base spell has no added rules, while a native rank 10 and a rank 1 heightened to 10 share effective-rank complexity but only the latter has nine heightening rules.
+
+    After the sigil and its medallions are complete, reveal the heightening rules from inside to outside. Each complete rule appears at low opacity, brightens and thickens briefly, then settles before the next follows. Do not stroke-draw them or give them independent comets. Once settled, repeat a subdued outward ripple at a long interval. Treat the ripple as idle motion: cancel and restore it while the document is hidden, in parchment, under reduced motion, or whenever another build takes over. Still-image exports always take the rules at their settled opacity and width; exported animations include the initial reveal but finish before an idle ripple.
+
+    Add a Replay button to the toolbar. It rebuilds the complete current sigil at the current effective rank without changing the spell, filters, URL or display mode. It temporarily releases Max glow so the construction is visible, then restores it. Replay is an explicit animation request and may play once under reduced motion, while automatic idle motion remains disabled. Disable the button while a build or video export is in progress.
 
 ## Inscriptions
 

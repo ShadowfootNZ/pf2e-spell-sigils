@@ -24,7 +24,7 @@
   <h2>Reading a sigil</h2>
   <ul>
     <li><b>Colour</b> is the spell's tradition: <span class="trad arcane">arcane</span>, <span class="trad divine">divine</span>, <span class="trad occult">occult</span> or <span class="trad primal">primal</span>. A spell of several traditions mixes theirs.</li>
-    <li><b>Rings of writing</b> grow with rank: a traditional cantrip has a plain outer circle and one smaller name band; ranks 1 to 3 have one outer band, then two from 4th rank and three from 7th. Each name band writes the spell name once in British English IPA; the remaining marks are decorative runes. <span class="eg">See <a href="./#electric-arc">Electric Arc</a>, <a href="./#fireball">Fireball</a>, <a href="./#cataclysm">Cataclysm</a>.</span></li>
+    <li><b>Rings of writing</b> grow with rank: a traditional cantrip has a plain outer circle and one smaller name band; ranks 1 to 3 have one outer band, then two from 4th rank and three from 7th. Each name band writes the spell name once in British English IPA; the remaining marks are decorative runes. Plain rules outside the boundary show heightening, one for every added rank, flowing around the medallions. <span class="eg">See <a href="./#electric-arc">Electric Arc</a>, <a href="./#fireball">Fireball</a>, <a href="./#cataclysm">Cataclysm</a>.</span></li>
     <li><b>The central shape</b> gains sides with rank. Star lines cross it from 3rd rank, and from 5th a second shape turns inside it.</li>
     <li><b>Medallions</b> hold the symbols of the spell's traits, on the outer ring and at the centre. Their writing is the British English IPA pronunciation of the trait name. Smaller ones hold only decorative writing. The <a href="atlas.html">symbol atlas</a> shows every symbol and what it stands for.</li>
     <li><b>Focus spells</b> are written without ruled lines, in spaced letters, in the colour of their class. <span class="eg">See <a href="./#lay-on-hands">Lay on Hands</a>.</span></li>
@@ -35,9 +35,11 @@
   <h2>Using it</h2>
   <ul>
     <li>Search or filter the list and pick a spell. The page's address names the spell, so a link brings back the same sigil.</li>
+    <li><b>Heighten</b> develops the selected spell up to 10th rank. The page's address and exported image retain the chosen rank.</li>
+    <li><b>Replay</b> draws the complete current sigil again without changing the selected spell or heightened rank.</li>
     <li><b>Parchment</b> redraws the sigil in ink on paper, each tradition in an ink of its own.</li>
     <li><b>Max glow</b> holds the glow that flashes as a sigil finishes drawing.</li>
-    <li><b>Export</b> copies, saves or shares the sigil as an image, or as an animation of it being drawn. An image can leave out its background, to lay it over your own. SVG keeps sharp at any size in a document or in print. In dark mode it keeps the richer line colours but leaves out the glow; in parchment it uses the reduced ink palette. Its colours are ordinary hex values, so replacing one throughout the file changes every line drawn in that colour. For programmatic recolouring, each shape has <code>data-ink</code> and <code>data-colour</code> attributes, and the SVG's <code>spell-sigil-palette</code> metadata records the original line colours. Applying that palette restores the richer colours, but not the glow.</li>
+    <li><b>Export</b> copies, saves or shares the sigil as an image, or as an animation of it being drawn. An image or a WebM video can leave out its background, to lay it over your own, such as a map or a stream; an MP4 always has one. A transparent WebM shows its transparency in Chrome and Firefox, and in apps built on them. SVG keeps sharp at any size in a document or in print. In dark mode it keeps the richer line colours but leaves out the glow; in parchment it uses the reduced ink palette. Its colours are ordinary hex values, so replacing one throughout the file changes every line drawn in that colour. For programmatic recolouring, each shape has <code>data-ink</code> and <code>data-colour</code> attributes, and the SVG's <code>spell-sigil-palette</code> metadata records the original line colours. Applying that palette restores the richer colours, but not the glow.</li>
   </ul>
 
   <h2 id="notices">Notices and credits</h2>

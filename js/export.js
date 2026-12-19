@@ -3,12 +3,14 @@
 /* ---------------- the sigil as a standalone SVG ---------------- */
 const EXPORT_MAX = 1200; // a PNG's long side, in pixels
 const ANIMATION = {size:720, fps:30, hold:2000, bitrate:3e6};
+// `alpha`: whether the format can be transparent. H.264 has no alpha channel; WebM keeps one beside the
+// colour, as a second VP9 stream (makeAnimation)
 const FORMATS = {
-  mp4:  {label:'MP4', mime:'video/mp4', ext:'mp4', codec:'avc1.42001f', script:'js/vendor/mp4-muxer.js',
+  mp4:  {label:'MP4', mime:'video/mp4', ext:'mp4', codec:'avc1.42001f', script:'js/vendor/mp4-muxer.js', alpha:false,
          muxer: target => new Mp4Muxer.Muxer({target, video:{codec:'avc', width:ANIMATION.size, height:ANIMATION.size, frameRate:ANIMATION.fps},
            fastStart:'in-memory', firstTimestampBehavior:'offset'}), target: () => new Mp4Muxer.ArrayBufferTarget()},
-  webm: {label:'WebM', mime:'video/webm', ext:'webm', codec:'vp09.00.10.08', script:'js/vendor/webm-muxer.js',
-         muxer: target => new WebMMuxer.Muxer({target, video:{codec:'V_VP9', width:ANIMATION.size, height:ANIMATION.size, frameRate:ANIMATION.fps},
+  webm: {label:'WebM', mime:'video/webm', ext:'webm', codec:'vp09.00.10.08', script:'js/vendor/webm-muxer.js', alpha:true,
+         muxer: (target, alpha) => new WebMMuxer.Muxer({target, video:{codec:'V_VP9', width:ANIMATION.size, height:ANIMATION.size, frameRate:ANIMATION.fps, alpha},
            firstTimestampBehavior:'offset'}), target: () => new WebMMuxer.ArrayBufferTarget()},
 };
 
@@ -72,7 +74,9 @@ function sigilSvgClone({keepComets = false, box = null, size = EXPORT_MAX, groun
   if (!bake){
     liveEls.forEach((e, i) => {
       const cs = getComputedStyle(e), c = cloneEls[i].style;
-      c.opacity = cs.opacity; c.strokeDasharray = cs.strokeDasharray; c.strokeDashoffset = cs.strokeDashoffset;
+      c.opacity = (!keepComets && e.dataset.heightenRestOpacity) || cs.opacity;
+      if (keepComets && e.dataset.heightenRestWidth) c.strokeWidth = cs.strokeWidth;
+      c.strokeDasharray = cs.strokeDasharray; c.strokeDashoffset = cs.strokeDashoffset;
     });
   } else {
     // Baked, every colour and opacity is an attribute, which any SVG reader understands, where Word and
@@ -85,10 +89,11 @@ function sigilSvgClone({keepComets = false, box = null, size = EXPORT_MAX, groun
     liveEls.forEach((e, i) => {
       const cs = getComputedStyle(e), c = cloneEls[i];
       if (c.closest('defs')) return;
-      if (cs.display === 'none' || cs.opacity === '0'){ hidden.push(c); return; }
+      const opacity = (!keepComets && e.dataset.heightenRestOpacity) || cs.opacity;
+      if (cs.display === 'none' || opacity === '0'){ hidden.push(c); return; }
       c.removeAttribute('style'); c.removeAttribute('filter'); c.removeAttribute('color');
       c.removeAttribute('data-ink'); c.removeAttribute('data-colour');
-      if (cs.opacity !== '1') c.setAttribute('opacity', cs.opacity); else c.removeAttribute('opacity');
+      if (opacity !== '1') c.setAttribute('opacity', opacity); else c.removeAttribute('opacity');
       if (!SHAPES.has(c.localName)){
         c.removeAttribute('stroke'); c.removeAttribute('fill');
         return;
@@ -222,18 +227,26 @@ function animationBox(){
 // meanwhile: Safari repainting it, filters and all, at every step made a clip take five times as long.
 // Each frame is drawn on `canvas`, which can be on show as a preview instead. A new spell drawn
 // meanwhile, or `signal`, cancels it.
-async function makeAnimation(format, {onProgress = () => {}, signal = new AbortController().signal, canvas = document.createElement('canvas')} = {}){
-  const f = FORMATS[format], {size, fps} = ANIMATION;
+// Without `ground` the video is transparent, which only a format with `alpha` can carry. No browser's
+// VideoEncoder keeps alpha (Chrome refuses alpha:'keep' for every codec), so each frame is encoded twice
+// with the same settings: its colour, by an encoder that drops the alpha, and its alpha channel as a
+// greyscale picture, by a second encoder. That is how WebM stores transparency, and the muxer keeps each
+// alpha frame beside its colour frame (js/vendor/webm-muxer.js). Both come from getImageData, which gives
+// the colour unpremultiplied, as a video with alpha stores it.
+async function makeAnimation(format, {onProgress = () => {}, signal = new AbortController().signal, canvas = document.createElement('canvas'), ground = true} = {}){
+  const f = FORMATS[format], {size, fps} = ANIMATION, transparent = !ground;
+  if (transparent && !f.alpha) throw new Error(`${f.label} video can't have a transparent background`);
   await loadScript(f.script);
   const config = {codec:f.codec, width:size, height:size, bitrate:ANIMATION.bitrate, framerate:fps};
   if (typeof VideoEncoder !== 'function' || !(await VideoEncoder.isConfigSupported(config)).supported)
     throw new Error(`this browser can't make ${f.label} video`);
   const spell = SPELLS.find(s => s.slug === currentSlug);
+  const effectiveRank = currentEffectiveRank;
   const stage = document.querySelector('.stage');
   const wasTooSlow = glowTooSlow, wasReduced = motionReduced;
   let endAt = Infinity;
   const onReady = () => { endAt = sigilClock.now() + ANIMATION.hold; };
-  let encoder = null, failure = null;
+  let encoder = null, alphaEncoder = null, failure = null;
   // every change to the page is made inside the try, so the finally puts the page back however far
   // the setup got
   try {
@@ -245,26 +258,50 @@ async function makeAnimation(format, {onProgress = () => {}, signal = new AbortC
     sigilClock.startStepping();
     const t0 = sigilClock.now();
     document.addEventListener('sigil-ready', onReady, {once:true});
-    const target = f.target(), muxer = f.muxer(target);
+    const target = f.target(), muxer = f.muxer(target, transparent);
     // Safari leaves each chunk's duration empty, which mp4-muxer refuses, so a chunk goes in with its data
     // and the frame's duration given outright; WebM needs no duration. An error here would otherwise vanish
     // inside the encoder, so it's kept and rethrown by the frame loop
     const frameUs = Math.round(1e6 / fps);
-    encoder = new VideoEncoder({output: (chunk, meta) => {
+    const keep = e => { failure = failure || e; };
+    // transparent, each encoder gives out its chunks in order, so they're paired in order, and a frame is
+    // a key frame only when both its halves are
+    const colours = [], alphas = [];
+    const pair = queue => (chunk, meta) => {
+      try {
+        const data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+        queue.push({data, type:chunk.type, timestamp:chunk.timestamp, meta});
+        while (colours.length && alphas.length){
+          const c = colours.shift(), a = alphas.shift();
+          if (c.timestamp !== a.timestamp) throw new Error(`alpha frame at ${a.timestamp} µs paired with colour at ${c.timestamp} µs`);
+          muxer.addVideoChunkRaw(c.data, c.type === 'key' && a.type === 'key' ? 'key' : 'delta', c.timestamp, c.meta, a.data);
+        }
+      } catch (e){ keep(e); }
+    };
+    encoder = new VideoEncoder({output: transparent ? pair(colours) : (chunk, meta) => {
       try {
         if (format !== 'mp4') return muxer.addVideoChunk(chunk, meta);
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
         muxer.addVideoChunkRaw(data, chunk.type, chunk.timestamp, chunk.duration || frameUs, meta);
-      } catch (e){ failure = failure || e; }
-    }, error: e => { failure = failure || e; }});
-    buildSigil(spell);
+      } catch (e){ keep(e); }
+    }, error: keep});
+    if (transparent) alphaEncoder = new VideoEncoder({output: pair(alphas), error: keep});
+    buildSigil(spell, {effectiveRank});
     const myGen = blurGen; // buildSigil bumps it, so another spell drawn while recording shows up here
     const expected = readyTimer.due + ANIMATION.hold - t0; // readyTimer is a stepped timer while stepping
     encoder.configure(config);
+    if (alphaEncoder) alphaEncoder.configure(config);
     const box = animationBox();
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d');
+    canvas.classList.toggle('transparent', transparent);
+    // transparent, a frame is drawn on a canvas kept in memory for reading back, then copied to `canvas`.
+    // The alpha picture is I420: the alpha as its brightness, and neutral colour planes
+    const work = transparent ? Object.assign(document.createElement('canvas'), {width:size, height:size}) : canvas;
+    const workCtx = transparent ? work.getContext('2d', {willReadFrequently:true}) : ctx;
+    const alphaPlanes = transparent ? new Uint8Array(size*size*3/2).fill(128) : null;
     const starts = new Map(); // each Web Animation's start on the stepped clock, from when it's first seen
     for (let i = 0; ; i++){
       if (i) sigilClock.step(1000/fps);
@@ -276,20 +313,37 @@ async function makeAnimation(format, {onProgress = () => {}, signal = new AbortC
         if (!starts.has(a)) starts.set(a, now);
         if (a.playState !== 'paused') a.currentTime = now - starts.get(a); // a paused pulse rests where it is
       }
-      await rasterize(sigilSvgClone({keepComets:true, box, size, ground:true, tint:false}).svgString, ctx, size, size);
-      const frame = new VideoFrame(canvas, {timestamp: Math.round((now - t0) * 1000), duration: frameUs});
-      encoder.encode(frame, {keyFrame: i % (fps*2) === 0});
-      frame.close();
-      while (encoder.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 5));
+      await rasterize(sigilSvgClone({keepComets:true, box, size, ground, tint:false}).svgString, workCtx, size, size);
+      const timing = {timestamp: Math.round((now - t0) * 1000), duration: frameUs}, keyFrame = i % (fps*2) === 0;
+      if (transparent){
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(work, 0, 0);
+        const rgba = workCtx.getImageData(0, 0, size, size).data;
+        for (let p = 0; p < size*size; p++) alphaPlanes[p] = rgba[p*4 + 3];
+        const colour = new VideoFrame(rgba, {format:'RGBA', codedWidth:size, codedHeight:size, ...timing});
+        encoder.encode(colour, {keyFrame});
+        colour.close();
+        const alpha = new VideoFrame(alphaPlanes, {format:'I420', codedWidth:size, codedHeight:size, ...timing});
+        alphaEncoder.encode(alpha, {keyFrame});
+        alpha.close();
+      } else {
+        const frame = new VideoFrame(canvas, timing);
+        encoder.encode(frame, {keyFrame});
+        frame.close();
+      }
+      while (encoder.encodeQueueSize > 8 || (alphaEncoder && alphaEncoder.encodeQueueSize > 8)) await new Promise(r => setTimeout(r, 5));
       onProgress(Math.min(1, (now - t0) / (endAt === Infinity ? expected : endAt - t0)));
     }
     await encoder.flush();
+    if (alphaEncoder) await alphaEncoder.flush();
     if (failure) throw failure;
+    if (colours.length || alphas.length) throw new Error(`${colours.length} colour and ${alphas.length} alpha frames left unpaired`);
     muxer.finalize();
     return new Blob([target.buffer], {type:f.mime});
   } finally {
     document.removeEventListener('sigil-ready', onReady);
     if (encoder && encoder.state !== 'closed') encoder.close();
+    if (alphaEncoder && alphaEncoder.state !== 'closed') alphaEncoder.close();
     glowTooSlow = wasTooSlow;
     motionReduced = wasReduced;
     if (sigilClock.stepped) sigilClock.stopStepping();
@@ -325,25 +379,31 @@ const exportKind = () => exportPanel.querySelector('input[name="exportKind"]:che
 const parchmentOn = () => document.querySelector('.stage').classList.contains('parchment');
 const glowOn = () => maxGlowToggle.getAttribute('aria-pressed') === 'true';
 const imageType = () => imageFormat.value;
-const animationKey = () => `${currentSlug}|${parchmentOn()}|${exportFormat.value}`;
-const imageKey = () => `${currentSlug}|${parchmentOn()}|${glowOn()}|${imageType()}|${exportGround.checked}`;
+// an MP4 always has its background, so the box shows it ticked and can't be changed
+const groundFixed = () => exportKind() === 'animation' && !FORMATS[exportFormat.value].alpha;
+const withGround = () => groundFixed() || exportGround.checked;
+const animationKey = () => `${currentSlug}|${currentEffectiveRank}|${parchmentOn()}|${exportFormat.value}|${withGround()}`;
+const imageKey = () => `${currentSlug}|${currentEffectiveRank}|${parchmentOn()}|${glowOn()}|${imageType()}|${exportGround.checked}`;
 const makeImage = () => imageType() === 'svg' ? Promise.resolve(sigilSvgFile({ground:exportGround.checked}))
   : renderSigilBlob({ground:exportGround.checked});
 
-// whether an image has its background, chosen for each mode and remembered: by default a glowing sigil
-// comes on a transparent ground, to lay over something dark, and an inked one on its paper
-const groundChoice = {dark:false, parchment:true};
+// whether an export has its background, chosen for each mode and remembered, for images and videos
+// apart: by default a glowing image comes on a transparent ground, to lay over something dark, an inked
+// one on its paper, and a video with its background, as it had before WebM could leave it out
+const groundChoice = {dark:false, parchment:true, 'dark-video':true, 'parchment-video':true};
 try { Object.assign(groundChoice, JSON.parse(localStorage.getItem('sigils.exportGround')) || {}); } catch {}
-const modeName = () => parchmentOn() ? 'parchment' : 'dark';
+const groundKey = () => (parchmentOn() ? 'parchment' : 'dark') + (exportKind() === 'animation' ? '-video' : '');
 exportGround.addEventListener('change', () => {
-  groundChoice[modeName()] = exportGround.checked;
+  groundChoice[groundKey()] = exportGround.checked;
   try { localStorage.setItem('sigils.exportGround', JSON.stringify(groundChoice)); } catch {}
 });
 const setStatus = text => { exportStatus.textContent = text; };
 // the shown spell's name, made safe as a file name everywhere: strips the characters Windows forbids
 function fileName(ext){
   const name = (document.getElementById('roName').textContent || 'sigil').replace(/[\\/:*?"<>|]+/g, '').trim() || 'sigil';
-  return `${name}.${ext}`;
+  const spell = SPELLS.find(s => s.slug === currentSlug);
+  const rank = spell && currentEffectiveRank > spell.rank ? `-rank-${currentEffectiveRank}` : '';
+  return `${name}${rank}.${ext}`;
 }
 function download(blob, ext){
   const url = URL.createObjectURL(blob);
@@ -359,10 +419,11 @@ async function share(blob, ext){
 
 function refreshExport(){
   const animation = exportKind() === 'animation', busy = !!job, parchment = parchmentOn();
+  document.getElementById('replay').disabled = busy || sigilDrawing;
   exportFormat.disabled = !animation || busy;
   imageFormat.disabled = animation || busy;
-  exportGround.checked = groundChoice[modeName()];
-  exportGround.disabled = animation || busy;
+  exportGround.checked = groundFixed() || groundChoice[groundKey()];
+  exportGround.disabled = groundFixed() || busy;
   exportGroundLabel.textContent = parchment ? 'Paper background' : 'Dark background';
   exportCopy.disabled = busy || animation || sigilDrawing || imageType() === 'svg';
   exportSave.disabled = busy || (!animation && sigilDrawing);
@@ -388,7 +449,8 @@ async function exportAnimation(then){
   setStatus(`Drawing the ${FORMATS[exportFormat.value].label} animation…`);
   refreshExport();
   try {
-    const blob = await makeAnimation(exportFormat.value, {onProgress: p => { exportProgress.value = p; }, signal: controller.signal, canvas: exportPreview});
+    const blob = await makeAnimation(exportFormat.value, {onProgress: p => { exportProgress.value = p; }, signal: controller.signal,
+      canvas: exportPreview, ground: withGround()});
     made = {key, blob};
     return blob;
   } finally {
@@ -446,7 +508,7 @@ exportShare.addEventListener('click', () => exportAction('Share', async () => {
 document.getElementById('exportCancel').addEventListener('click', () => { if (job) job.controller.abort(); });
 
 exportPanel.addEventListener('change', () => {
-  setStatus(exportKind() === 'animation' ? 'Browsers can\'t copy a video: save or share it.'
+  setStatus(exportKind() === 'animation' ? `Browsers can't copy a video: save or share it.${groundFixed() ? ' An MP4 always has its background.' : ''}`
     : imageType() === 'svg' ? `Copy takes a PNG: save or share the SVG.${parchmentOn() ? '' : ' SVG leaves out the glow.'}` : '');
   refreshExport();
 });

@@ -81,6 +81,9 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12h2.5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>
       </button>
       <span class="tool-gap"></span>
+      <button class="tool" id="replay" type="button" aria-label="Replay sigil animation" title="Replay" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5 18 12 8 18.5Z"/></svg>
+      </button>
       <button class="tool" id="exportOpen" type="button" aria-label="Export" title="Export" aria-haspopup="dialog" aria-expanded="false" aria-controls="exportPanel">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M7 11H5v9h14v-9h-2"/></svg>
       </button>
@@ -110,6 +113,7 @@
         <div class="note" id="roNote" hidden></div>
         <div class="name" id="roName">—</div>
         <div class="rank" id="roRank"></div>
+        <label class="heighten-control" id="heightenControl" hidden><span>Heighten</span><select id="heighten" aria-label="Heighten spell"></select></label>
       </div>
       <div class="badges" id="roBadges"></div>
       <div class="traits" id="roTraits"></div>

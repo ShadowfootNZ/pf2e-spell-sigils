@@ -1,6 +1,13 @@
 /*
- * webm-muxer 5.1.4, https://github.com/Vanilagy/webm-muxer, vendored unchanged from build/webm-muxer.js on npm.
+ * webm-muxer 5.1.4, https://github.com/Vanilagy/webm-muxer, vendored from build/webm-muxer.js on npm.
  * Loaded only when an animation is exported (js/export.js).
+ *
+ * Changed for Spell Sigils, at the lines marked "Spell Sigils": addVideoChunkRaw takes a fifth argument,
+ * the frame's alpha channel encoded as a VP8 or VP9 frame of its own, and stores it in the block's
+ * BlockAdditions, as Matroska keeps alpha. With `alpha: true` in the video options, that makes a
+ * transparent video. A block with additions is written as a BlockGroup, where only a ReferenceBlock
+ * marks a frame as depending on an earlier one, so delta frames carrying alpha get one; without it,
+ * players take every frame for a key frame, and a seek can land on one that can't be decoded alone.
  *
  * MIT License
  *
@@ -725,7 +732,10 @@ var WebMMuxer = (() => {
       chunk.copyTo(data);
       this.addVideoChunkRaw(data, chunk.type, timestamp ?? chunk.timestamp, meta);
     }
-    addVideoChunkRaw(data, type, timestamp, meta) {
+    addVideoChunkRaw(data, type, timestamp, meta, alpha) {
+      if (alpha !== void 0 && !(alpha instanceof Uint8Array)) { // Spell Sigils
+        throw new TypeError("addVideoChunkRaw's fifth argument (alpha), when provided, must be an instance of Uint8Array.");
+      }
       if (!(data instanceof Uint8Array)) {
         throw new TypeError("addVideoChunkRaw's first argument (data) must be an instance of Uint8Array.");
       }
@@ -745,7 +755,12 @@ var WebMMuxer = (() => {
         __privateSet(this, _firstVideoTimestamp, timestamp);
       if (meta)
         __privateMethod(this, _writeVideoDecoderConfig, writeVideoDecoderConfig_fn).call(this, meta);
-      let videoChunk = __privateMethod(this, _createInternalChunk, createInternalChunk_fn).call(this, data, type, timestamp, VIDEO_TRACK_NUMBER);
+      // Spell Sigils: the alpha frame as BlockMore { BlockAddID 1, BlockAdditional }, and a delta frame's
+      // ReferenceBlock, the previous frame's time relative to this one's, in milliseconds
+      let additions = alpha ? [{ id: 166 /* BlockMore */, data: [{ id: 238 /* BlockAddID */, data: 1 }, { id: 165 /* BlockAdditional */, data: alpha }] }] : void 0;
+      let videoChunk = __privateMethod(this, _createInternalChunk, createInternalChunk_fn).call(this, data, type, timestamp, VIDEO_TRACK_NUMBER, void 0, additions);
+      if (alpha && type === "delta" && __privateGet(this, _lastVideoTimestamp) >= 0)
+        videoChunk.reference = Math.floor(__privateGet(this, _lastVideoTimestamp) / 1e3) - Math.floor(videoChunk.timestamp / 1e3);
       if (__privateGet(this, _options).video.codec === "V_VP9")
         __privateMethod(this, _fixVP9ColorSpace, fixVP9ColorSpace_fn).call(this, videoChunk);
       __privateSet(this, _lastVideoTimestamp, videoChunk.timestamp);
@@ -1301,6 +1316,8 @@ If you want to allow non-zero first timestamps, set firstTimestampBehavior: 'per
           chunk.data
         ] },
         chunk.duration !== void 0 ? { id: 155 /* BlockDuration */, data: msDuration } : null,
+        // Spell Sigils: a signed 16-bit ReferenceBlock
+        chunk.reference !== void 0 ? { id: 251 /* ReferenceBlock */, data: new Uint8Array([chunk.reference >> 8 & 255, chunk.reference & 255]) } : null,
         chunk.additions ? { id: 30113 /* BlockAdditions */, data: chunk.additions } : null
       ] };
       __privateGet(this, _writer).writeEBML(blockGroup);

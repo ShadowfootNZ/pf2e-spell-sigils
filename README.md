@@ -14,7 +14,9 @@ Serve this folder from any static web server and open it in a browser. The page 
 python3 -m http.server   # then open http://localhost:8000
 ```
 
-Search or filter the spell list and pick a spell. Export can copy, save or share a PNG with or without its background, save or share an SVG in parchment mode, or make an MP4 or WebM animation of the sigil being drawn.
+Search or filter the spell list and pick a spell. Export can copy, save or share a PNG with or without its background, save or share an SVG in parchment mode, or make an MP4 or WebM animation of the sigil being drawn, the WebM with or without its background.
+
+`npm run export-all` makes every spell's sigil as a transparent WebM in full colour, in `exports/webm`; see `export-all.mjs` for its options.
 
 ## Updating the spell data
 

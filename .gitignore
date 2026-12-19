@@ -3,3 +3,6 @@
 
 node_modules/
 .DS_Store
+
+# transparent WebMs made by export-all.mjs
+exports/
